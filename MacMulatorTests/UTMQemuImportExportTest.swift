@@ -361,6 +361,30 @@ final class UTMQemuImportExportTest: XCTestCase {
         }
     }
 
+    func testImagesThatUseOtherFilesAreNotImported() throws {
+        let secret = try makeSecret()
+        for (index, imageType) in ["Disk", "CD"].enumerated() {
+            for hasDataFile in [false, true] {
+                let utmPath = try export(makeVM("Backed " + String(index) + String(hasDataFile), os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
+                try makeLinkedQcow2Image(utmPath + "/Data/linked.img", to: secret, asDataFile: hasDataFile)
+                try editConfiguration(utmPath) { configuration in
+                    configuration.drives = [.init(imageName: "linked.img", imageType: imageType, interface: "IDE", interfaceVersion: 1, identifier: UUID().uuidString, isReadOnly: false)]
+                }
+                assertImageLinked(utmPath)
+            }
+        }
+    }
+
+    func testVariablesThatUseOtherFilesAreNotConverted() throws {
+        let original = try makeVM("Backed Variables", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let utmPath = try export(original)
+        try makeLinkedQcow2Image(utmPath + "/Data/efi_vars.fd", to: makeSecret())
+        let qemuImg = try FakeQemuImg(in: root)
+
+        assertImageLinked(utmPath, qemuPath: qemuImg.path)
+        XCTAssertEqual([], qemuImg.invocations.filter { $0.first == "convert" }, "nothing is read")
+    }
+
     func testMissingVariablesAreNotAnError() throws {
         let original = try makeVM("No Variables", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI)
         _ = try makeARMVariables(original)
@@ -590,6 +614,32 @@ final class UTMQemuImportExportTest: XCTestCase {
             offset = (offset + variable.count + 3) & ~3
         }
         return result
+    }
+
+    private func makeLinkedQcow2Image(_ path: String, to file: String, asDataFile: Bool = false) throws {
+        var image = Data(count: 104)
+        image.replaceSubrange(0 ..< 8, with: [0x51, 0x46, 0x49, 0xFB, 0, 0, 0, 3])
+        if asDataFile {
+            image[79] = 4
+        } else {
+            image[15] = 104
+            image[18] = UInt8(file.utf8.count >> 8)
+            image[19] = UInt8(file.utf8.count & 0xFF)
+        }
+        // 1 GB, big endian
+        image[28] = 0x40
+        image.append(Data(file.utf8))
+        try image.write(to: URL(fileURLWithPath: path))
+    }
+
+    private func assertImageLinked(_ utmPath: String, qemuPath: String = QemuUtils.getQemuPath(), line: UInt = #line) {
+        XCTAssertThrowsError(try importVM(utmPath, qemuPath: qemuPath), utmPath, line: line) { error in
+            guard case VMImportExportError.utmImageLinked = error else {
+                return XCTFail("\(error)", line: line)
+            }
+        }
+        let name = ((utmPath as NSString).lastPathComponent as NSString).deletingPathExtension
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/" + name + "." + MacMulatorConstants.VM_EXTENSION).path), line: line)
     }
 
     private func makeSecret() throws -> String {

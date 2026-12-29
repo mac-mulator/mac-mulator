@@ -14,6 +14,7 @@ enum VMImportExportError: LocalizedError {
     case unsupportedUTMVM(name: String)
     case utmKernelBoot(name: String)
     case utmArchitectureUnsupported(name: String, architecture: String)
+    case utmImageLinked(name: String)
     case hostUnsupported(name: String)
     case linkedDrives
     case notParallelsVM(name: String)
@@ -33,6 +34,8 @@ enum VMImportExportError: LocalizedError {
             String(format: NSLocalizedString("VMImportExportError.utmKernelBoot", comment: ""), name)
         case let .utmArchitectureUnsupported(name, architecture):
             String(format: NSLocalizedString("VMImportExportError.utmArchitectureUnsupported", comment: ""), name, architecture)
+        case let .utmImageLinked(name):
+            String(format: NSLocalizedString("VMImportExportError.utmImageLinked", comment: ""), name)
         case let .hostUnsupported(name):
             String(format: NSLocalizedString("VMImportExportError.hostUnsupported", comment: ""), name)
         case .linkedDrives:
@@ -806,6 +809,7 @@ class VMImportExportHelper {
         // the Secure Boot certificates, without which the firmware refuses the newer Windows boot loaders ("Access Denied")
         let rawPath = vm.path + "/utm-efi-variables." + MacMulatorConstants.EFI_EXTENSION
         defer { try? FileManager.default.removeItem(atPath: rawPath) }
+        try checkUTMImage(path)
         try convertImage(path, from: QemuConstants.FORMAT_QCOW2, to: rawPath, format: QemuConstants.FORMAT_RAW, qemuPath: qemuPath, operation: nil, progress: nil)
         return FileManager.default.contents(atPath: rawPath)
     }
@@ -824,7 +828,14 @@ class VMImportExportHelper {
         try permanentState.write(to: URL(fileURLWithPath: folder + "/" + UTM.TPM_PERMANENT_STATE_NAME))
     }
 
+    private static func checkUTMImage(_ path: String) throws {
+        guard !UTMQemuConfiguration.qcow2UsesOtherFiles(path) else {
+            throw VMImportExportError.utmImageLinked(name: (path as NSString).lastPathComponent)
+        }
+    }
+
     private static func copyUTMImage(_ sourcePath: String, to destinationPath: String) throws {
+        try checkUTMImage(sourcePath)
         let (terminationCode, errorMessage) = DiskImageConversionHelper().copy(sourcePath, to: destinationPath, progress: nil)
         guard terminationCode == 0 else {
             throw VMImportExportError.copyFailed(reason: errorMessage ?? (sourcePath as NSString).lastPathComponent)

@@ -470,6 +470,18 @@ struct UTMQemuConfiguration: Codable {
         return header.subdata(in: 24 ..< 32).withUnsafeBytes { Int64(bigEndian: $0.loadUnaligned(as: Int64.self)) }
     }
 
+    /// Whether QEMU would open other files together with a qcow2 image: the backing file, or the external data file, that its
+    /// header names. They can be any file of the user, and even the ones of the bundle would not follow the image into the VM
+    static func qcow2UsesOtherFiles(_ path: String) -> Bool {
+        guard qcow2VirtualSize(path) != nil, let handle = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 80) else { return false }
+        let hasBackingFile = header[8 ..< 16].contains { $0 != 0 }
+        // The incompatible features, big endian, only exist since version 3: bit 2 is the external data file
+        let hasDataFile = header[7] >= 3 && header.count == 80 && header[79] & 4 != 0
+        return hasBackingFile || hasDataFile
+    }
+
     static func macGuestArguments(subtype: String, hvf: Bool) -> [String] {
         // UTM has no CPU vendor and no Apple SMC: as additional arguments, the -cpu of UTM is replaced by this later one
         let isNative = Utils.hostArchitecture() == QemuConstants.HOST_X86_64 && !Utils.isRunningInEmulation()

@@ -498,6 +498,7 @@
 "VMImportExportError.parallelsMacUnsupported" = "“%@” es una máquina virtual macOS de Intel: solo MacMulator Enthusiast puede importarla.";
 "VMImportExportError.unsupportedUTMVM" = "“%@” no es una máquina virtual de UTM que MacMulator pueda importar.";
 "VMImportExportError.utmArchitectureUnsupported" = "“%1$@” emula una arquitectura %2$@, que MacMulator no admite.";
+"VMImportExportError.utmImageLinked" = "“%@” no se puede importar: depende de otro archivo, que podría estar fuera del paquete de la máquina virtual.";
 "VMImportExportError.utmKernelBoot" = "“%@” arranca directamente un kernel de Linux, algo que MacMulator no admite: solo se pueden importar VMs que arranquen desde sus discos.";
 "VMToolbar.captureMouse" = "Capturar el ratón (pulsa ⌃⌥ para liberarlo)";
 "VMToolbar.configure" = "Configurar";
