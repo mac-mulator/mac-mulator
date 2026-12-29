@@ -207,6 +207,70 @@ final class UTMImportExportTest: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/Broken." + MacMulatorConstants.VM_EXTENSION).path))
     }
 
+    func testDisksOutsideTheBundleAreNotImported() throws {
+        let secret = try makeSecret()
+        for (name, imageName) in [("Traversal", "../../../secret.txt"), ("Absolute", secret)] {
+            let utmPath = try export(makeLinuxVM(name))
+            try editConfiguration(utmPath) { configuration in
+                configuration.drives = [UTMConfiguration.Drive(imageName: imageName, isReadOnly: false, isNvme: false, identifier: UUID().uuidString)]
+            }
+            assertFileOutside(utmPath)
+        }
+
+        let linked = try export(makeLinuxVM("Linked Disk"))
+        let imageName = try XCTUnwrap(readConfiguration(linked).drives?.first?.imageName)
+        try replaceWithLink(linked + "/Data/" + imageName, to: secret)
+        assertFileOutside(linked)
+    }
+
+    func testEfiVariablesOutsideTheBundleAreNotImported() throws {
+        let secret = try makeSecret()
+        for (name, path) in [("Traversal", "../../../secret.txt"), ("Absolute", secret)] {
+            let utmPath = try export(makeLinuxVM(name))
+            try editConfiguration(utmPath) { $0.system.boot.efiVariableStoragePath = path }
+            assertFileOutside(utmPath)
+        }
+
+        let linked = try export(makeLinuxVM("Linked EFI"))
+        try replaceWithLink(linked + "/Data/efi_vars.fd", to: secret)
+        assertFileOutside(linked)
+    }
+
+    func testAuxiliaryStorageOutsideTheBundleIsNotImported() throws {
+        try XCTSkipUnless(Utils.hostArchitecture() == QemuConstants.HOST_ARM64, "macOS Apple VMs need an Apple silicon Mac")
+        let secret = try makeSecret()
+        for (name, path) in [("Traversal", "../../../secret.txt"), ("Absolute", secret)] {
+            let utmPath = try export(makeMacOSVM(name))
+            try editConfiguration(utmPath) { $0.system.macPlatform?.auxiliaryStoragePath = path }
+            assertFileOutside(utmPath)
+        }
+
+        let linked = try export(makeMacOSVM("Linked Auxiliary"))
+        try replaceWithLink(linked + "/Data/AuxiliaryStorage", to: secret)
+        assertFileOutside(linked)
+    }
+
+    func testDataFolderOutsideTheBundleIsNotImported() throws {
+        let utmPath = try export(makeLinuxVM("Linked Data"))
+        let outside = root.appendingPathComponent("Outside").path
+        try FileManager.default.moveItem(atPath: utmPath + "/Data", toPath: outside)
+        try replaceWithLink(utmPath + "/Data", to: outside)
+
+        assertFileOutside(utmPath)
+    }
+
+    func testLinksInsideTheBundleAreImported() throws {
+        let utmPath = try export(makeLinuxVM("Internal Link"))
+        try FileManager.default.moveItem(atPath: utmPath + "/Data/efi_vars.fd", toPath: utmPath + "/Data/variables.fd")
+        try replaceWithLink(utmPath + "/Data/efi_vars.fd", to: "variables.fd")
+
+        let vm = try importVM(utmPath)
+
+        let attributes = try FileManager.default.attributesOfItem(atPath: vm.path + "/efi-var-store-0")
+        XCTAssertEqual(FileAttributeType.typeRegular, attributes[.type] as? FileAttributeType, "the file is copied, not its link")
+        XCTAssertEqual(Data("efi".utf8), FileManager.default.contents(atPath: vm.path + "/efi-var-store-0"))
+    }
+
     func testExportDoesNotOverwriteAnExistingUTMVM() throws {
         let vm = try makeLinuxVM("Twice")
         let utmPath = try export(vm)
@@ -276,6 +340,27 @@ final class UTMImportExportTest: XCTestCase {
         try Data("disk".utf8).write(to: URL(fileURLWithPath: disk.path))
         try Data("machine".utf8).write(to: URL(fileURLWithPath: vm.path + "/machine-identifier-0"))
         return vm
+    }
+
+    private func makeSecret() throws -> String {
+        let secret = root.appendingPathComponent("secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        return secret.path
+    }
+
+    private func replaceWithLink(_ path: String, to destination: String) throws {
+        try? FileManager.default.removeItem(atPath: path)
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: destination)
+    }
+
+    private func assertFileOutside(_ utmPath: String, line: UInt = #line) {
+        XCTAssertThrowsError(try importVM(utmPath), utmPath, line: line) { error in
+            guard case VMImportExportError.fileOutsidePackage = error else {
+                return XCTFail("\(error)", line: line)
+            }
+        }
+        let name = ((utmPath as NSString).lastPathComponent as NSString).deletingPathExtension
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/" + name + "." + MacMulatorConstants.VM_EXTENSION).path), line: line)
     }
 
     private func export(_ vm: VirtualMachine) throws -> String {

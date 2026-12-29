@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 import Virtualization
 
 enum VMImportExportError: LocalizedError {
+    case fileOutsidePackage(name: String)
     case unsupportedUTMVM(name: String)
     case utmKernelBoot(name: String)
     case utmArchitectureUnsupported(name: String, architecture: String)
@@ -18,13 +19,14 @@ enum VMImportExportError: LocalizedError {
     case notParallelsVM(name: String)
     case parallelsDiskUnsupported(name: String)
     case parallelsDiskInvalid(name: String)
-    case parallelsDiskOutside(name: String)
     case parallelsFirmwareUnknown(name: String)
     case parallelsMacUnsupported(name: String)
     case copyFailed(reason: String)
 
     var errorDescription: String? {
         switch self {
+        case let .fileOutsidePackage(name):
+            String(format: NSLocalizedString("VMImportExportError.fileOutsidePackage", comment: ""), name)
         case let .unsupportedUTMVM(name):
             String(format: NSLocalizedString("VMImportExportError.unsupportedUTMVM", comment: ""), name)
         case let .utmKernelBoot(name):
@@ -41,8 +43,6 @@ enum VMImportExportError: LocalizedError {
             String(format: NSLocalizedString("VMImportExportError.parallelsDiskUnsupported", comment: ""), name)
         case let .parallelsDiskInvalid(name):
             String(format: NSLocalizedString("VMImportExportError.parallelsDiskInvalid", comment: ""), name)
-        case let .parallelsDiskOutside(name):
-            String(format: NSLocalizedString("VMImportExportError.parallelsDiskOutside", comment: ""), name)
         case let .parallelsFirmwareUnknown(name):
             String(format: NSLocalizedString("VMImportExportError.parallelsFirmwareUnknown", comment: ""), name)
         case let .parallelsMacUnsupported(name):
@@ -227,9 +227,8 @@ class VMImportExportHelper {
 
         try Utils.createDocumentPackage(vm.path)
         do {
-            let dataPath = sourcePath + "/" + UTM_DATA_FOLDER
-            try importUTMPlatformFiles(configuration, from: dataPath, into: vm, bundleName: bundleName)
-            try importUTMDrives(configuration, from: dataPath, into: vm)
+            try importUTMPlatformFiles(configuration, from: sourcePath, into: vm, bundleName: bundleName)
+            try importUTMDrives(configuration, from: sourcePath, into: vm)
         } catch {
             try? Utils.removeDocumentPackage(vm.path)
             throw error
@@ -292,9 +291,22 @@ class VMImportExportHelper {
     private static func locateInside(_ name: String, in folderPath: String) throws -> String {
         let location = try locate(name, in: folderPath)
         guard location.isInside else {
-            throw VMImportExportError.parallelsDiskOutside(name: name)
+            throw VMImportExportError.fileOutsidePackage(name: name)
         }
         return location.path
+    }
+
+    /// The names come from the configuration of the UTM VM, and any file of its bundle, or the data folder itself, can be a link
+    private static func locateUTMFile(_ name: String, in sourcePath: String) throws -> String {
+        try locateInside(name, in: locateInside(UTM_DATA_FOLDER, in: sourcePath))
+    }
+
+    private static func locateUTMFileIfPresent(_ name: String, in sourcePath: String) throws -> String? {
+        do {
+            return try locateUTMFile(name, in: sourcePath)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        }
     }
 
     private static func copyDisk(_ sourcePath: String, to destinationPath: String, operation: ImportExportOperation?, progress: ((Double) -> Void)?) throws {
@@ -518,7 +530,7 @@ class VMImportExportHelper {
         let (hddPath, isInside) = try locate(disk.systemName, in: pvmPath)
         let name = (hddPath as NSString).lastPathComponent
         guard isInside || (disk.systemName.hasPrefix("/") && allowedExternalDisks.contains(hddPath)) else {
-            throw VMImportExportError.parallelsDiskOutside(name: disk.systemName)
+            throw VMImportExportError.fileOutsidePackage(name: disk.systemName)
         }
         guard let descriptor = FileManager.default.contents(atPath: hddPath + "/" + ParallelsConfiguration.DISK_DESCRIPTOR_NAME) else {
             throw VMImportExportError.parallelsDiskInvalid(name: name)
@@ -696,12 +708,11 @@ class VMImportExportHelper {
 
         try Utils.createDocumentPackage(vm.path)
         do {
-            let dataPath = sourcePath + "/" + UTM_DATA_FOLDER
-            try importUTMQemuDrives(configuration, from: dataPath, into: vm)
+            try importUTMQemuDrives(configuration, from: sourcePath, into: vm)
             // An installed guest needs no drivers disc, and its boot index would make the firmware skip the disks without one
             QemuUtils.createAuxiliaryDriveFilesOnDisk(vm, withWindowsDrivers: false)
-            try importUTMQemuEfiVariables(from: dataPath, into: vm, qemuPath: qemuPath)
-            try importUTMQemuTPMState(from: dataPath, into: vm)
+            try importUTMQemuEfiVariables(from: sourcePath, into: vm, qemuPath: qemuPath)
+            try importUTMQemuTPMState(from: sourcePath, into: vm)
             if !additionalArguments.isEmpty {
                 // MacMulator has no extra arguments: they go after its own command, which becomes the custom command of the VM
                 vm.qemuCommand = QemuRunner(virtualMachine: vm).getQemuCommand() + " " + additionalArguments.map(Utils.shellQuote).joined(separator: " ")
@@ -715,15 +726,15 @@ class VMImportExportHelper {
         return vm
     }
 
-    private static func importUTMQemuDrives(_ configuration: UTMQemuConfiguration, from dataPath: String, into vm: VirtualMachine) throws {
+    private static func importUTMQemuDrives(_ configuration: UTMQemuConfiguration, from sourcePath: String, into vm: VirtualMachine) throws {
         typealias UTM = UTMQemuConfiguration
         var diskIndex = 0
         var cdIndex = 0
         // Removable drives have no image in the bundle: UTM only keeps a placeholder for them
         for utmDrive in configuration.drives ?? [] {
-            guard let imageName = utmDrive.imageName else { continue }
-            let sourcePath = dataPath + "/" + imageName
-            if QemuUtils.requiresOpenCore(vm), UTM.isOpenCoreImage(sourcePath) {
+            guard let imageName = utmDrive.imageName, [UTM.IMAGE_TYPE_DISK, UTM.IMAGE_TYPE_CD].contains(utmDrive.imageType) else { continue }
+            let imagePath = try locateUTMFile(imageName, in: sourcePath)
+            if QemuUtils.requiresOpenCore(vm), UTM.isOpenCoreImage(imagePath) {
                 // MacMulator builds its own OpenCore image on every start
                 continue
             }
@@ -733,26 +744,24 @@ class VMImportExportHelper {
                 let name = mediaType + "-" + String(diskIndex)
                 diskIndex += 1
                 let drivePath = vm.path + "/" + name + "." + MacMulatorConstants.DISK_EXTENSION
-                try copyUTMImage(sourcePath, to: drivePath)
+                try copyUTMImage(imagePath, to: drivePath)
                 let virtualSize = UTM.qcow2VirtualSize(drivePath)
                 let fileSize = (try? FileManager.default.attributesOfItem(atPath: drivePath)[.size] as? NSNumber)?.int64Value ?? 0
                 drive = VirtualDrive(path: drivePath, name: name, format: virtualSize != nil ? QemuConstants.FORMAT_QCOW2 : QemuConstants.FORMAT_RAW, mediaType: mediaType, size: gigabytes(virtualSize ?? fileSize))
                 drive.setBlank(blank: false)
-            } else if utmDrive.imageType == UTM.IMAGE_TYPE_CD {
+            } else {
                 let mediaType = vm.architecture == QemuConstants.ARCH_ARM64 ? QemuConstants.MEDIATYPE_USB_CDROM : QemuConstants.MEDIATYPE_CDROM
                 let name = mediaType + "-" + String(cdIndex)
                 cdIndex += 1
                 let drivePath = vm.path + "/" + name + "." + MacMulatorConstants.ISO_EXTENSION
-                try copyUTMImage(sourcePath, to: drivePath)
+                try copyUTMImage(imagePath, to: drivePath)
                 drive = VirtualDrive(path: drivePath, name: name, format: QemuConstants.FORMAT_RAW, mediaType: mediaType, size: 0)
-            } else {
-                continue
             }
             vm.addVirtualDrive(drive)
         }
     }
 
-    private static func importUTMQemuEfiVariables(from dataPath: String, into vm: VirtualMachine, qemuPath: String) throws {
+    private static func importUTMQemuEfiVariables(from sourcePath: String, into vm: VirtualMachine, qemuPath: String) throws {
         let isSecureBoot = vm.bootMode == QemuConstants.BOOT_UEFI_SECURE
         guard vm.bootMode == QemuConstants.BOOT_UEFI || isSecureBoot else { return }
         if isSecureBoot {
@@ -763,7 +772,8 @@ class VMImportExportHelper {
         // Without the UTM variable store the firmware starts from its defaults, and boots from the fallback path of the disk
         // The boot order of UTM only works here with the entry of an installed system: without one, the firmware
         // replaces the entry of the disk with a new one after the EFI shell, which would start instead of the guest
-        guard let variables = try readUTMQemuEfiVariables(dataPath + "/" + UTM_EFI_VARIABLE_STORE_NAME, into: vm, qemuPath: qemuPath),
+        guard let variablesPath = try locateUTMFileIfPresent(UTM_EFI_VARIABLE_STORE_NAME, in: sourcePath),
+              let variables = try readUTMQemuEfiVariables(variablesPath, into: vm, qemuPath: qemuPath),
               UTMQemuConfiguration.hasInstalledSystemBootEntry(variables)
         else {
             return
@@ -800,10 +810,11 @@ class VMImportExportHelper {
         return FileManager.default.contents(atPath: rawPath)
     }
 
-    private static func importUTMQemuTPMState(from dataPath: String, into vm: VirtualMachine) throws {
+    private static func importUTMQemuTPMState(from sourcePath: String, into vm: VirtualMachine) throws {
         typealias UTM = UTMQemuConfiguration
         guard Utils.getTPMForSubType(vm.os, vm.subtype),
-              let linearState = FileManager.default.contents(atPath: dataPath + "/" + UTM.TPM_DATA_NAME),
+              let statePath = try locateUTMFileIfPresent(UTM.TPM_DATA_NAME, in: sourcePath),
+              let linearState = FileManager.default.contents(atPath: statePath),
               let permanentState = UTM.permanentTPMState(linearState: linearState)
         else {
             return
@@ -820,17 +831,17 @@ class VMImportExportHelper {
         }
     }
 
-    private static func importUTMPlatformFiles(_ configuration: UTMConfiguration, from dataPath: String, into vm: VirtualMachine, bundleName: String) throws {
+    private static func importUTMPlatformFiles(_ configuration: UTMConfiguration, from sourcePath: String, into vm: VirtualMachine, bundleName: String) throws {
         let machineIdentifierURL = URL(fileURLWithPath: vm.path + "/" + VirtualizationFrameworkSupport.MACHINE_IDENTIFIER_NAME + "-0")
         if vm.os == QemuConstants.OS_MAC {
             guard let macPlatform = configuration.system.macPlatform else {
                 throw VMImportExportError.unsupportedUTMVM(name: bundleName)
             }
-            try FileManager.default.copyItem(atPath: dataPath + "/" + (macPlatform.auxiliaryStoragePath ?? UTM_AUXILIARY_STORAGE_NAME), toPath: vm.path + "/" + VirtualizationFrameworkSupport.AUXILIARY_STORAGE_NAME + "-0")
+            try FileManager.default.copyItem(atPath: locateUTMFile(macPlatform.auxiliaryStoragePath ?? UTM_AUXILIARY_STORAGE_NAME, in: sourcePath), toPath: vm.path + "/" + VirtualizationFrameworkSupport.AUXILIARY_STORAGE_NAME + "-0")
             try macPlatform.hardwareModel.write(to: URL(fileURLWithPath: vm.path + "/" + VirtualizationFrameworkSupport.HARDWARE_MODEL_NAME + "-0"))
             try macPlatform.machineIdentifier.write(to: machineIdentifierURL)
         } else {
-            try FileManager.default.copyItem(atPath: dataPath + "/" + (configuration.system.boot.efiVariableStoragePath ?? UTM_EFI_VARIABLE_STORE_NAME), toPath: vm.path + "/" + VirtualizationFrameworkSupport.EFI_VARIABLE_STORE_NAME + "-0")
+            try FileManager.default.copyItem(atPath: locateUTMFile(configuration.system.boot.efiVariableStoragePath ?? UTM_EFI_VARIABLE_STORE_NAME, in: sourcePath), toPath: vm.path + "/" + VirtualizationFrameworkSupport.EFI_VARIABLE_STORE_NAME + "-0")
             if let machineIdentifier = configuration.system.genericPlatform?.machineIdentifier {
                 try machineIdentifier.write(to: machineIdentifierURL)
             } else if #available(macOS 13.0, *) {
@@ -841,16 +852,13 @@ class VMImportExportHelper {
         }
     }
 
-    private static func importUTMDrives(_ configuration: UTMConfiguration, from dataPath: String, into vm: VirtualMachine) throws {
+    private static func importUTMDrives(_ configuration: UTMConfiguration, from sourcePath: String, into vm: VirtualMachine) throws {
         // Removable drives have no image in the bundle: UTM only keeps a placeholder for them
-        let imageNames = (configuration.drives ?? []).compactMap(\.imageName)
-        for (index, imageName) in imageNames.enumerated() {
+        let imagePaths = try (configuration.drives ?? []).compactMap(\.imageName).map { try locateUTMFile($0, in: sourcePath) }
+        for (index, imagePath) in imagePaths.enumerated() {
             let name = QemuConstants.MEDIATYPE_DISK + "-" + String(index)
             let drivePath = vm.path + "/" + name + "." + MacMulatorConstants.DISK_EXTENSION
-            let (terminationCode, errorMessage) = DiskImageConversionHelper().copy(dataPath + "/" + imageName, to: drivePath, progress: nil)
-            guard terminationCode == 0 else {
-                throw VMImportExportError.copyFailed(reason: errorMessage ?? imageName)
-            }
+            try copyUTMImage(imagePath, to: drivePath)
             let isAsif = VirtualizationFrameworkDiskImageManager().isAsifImage(drivePath)
             // The size of an ASIF image is not its file size: it is read afterwards
             let fileSize = (try? FileManager.default.attributesOfItem(atPath: drivePath)[.size] as? NSNumber)?.int64Value ?? 0

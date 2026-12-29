@@ -708,7 +708,7 @@ final class ParallelsImportExportTest: XCTestCase {
 
     private func assertDiskOutside(_ pvmPath: String, line: UInt = #line) {
         XCTAssertThrowsError(try importVM(pvmPath), pvmPath, line: line) { error in
-            guard case VMImportExportError.parallelsDiskOutside = error else {
+            guard case VMImportExportError.fileOutsidePackage = error else {
                 return XCTFail("\(error)", line: line)
             }
         }

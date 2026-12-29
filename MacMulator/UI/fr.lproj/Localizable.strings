@@ -488,11 +488,11 @@
 "Utils.unsupportedCommandSyntax" = "Commande Qemu incorrecte fournie : elle doit être une simple ligne de commande Qemu, avec tous les guillemets fermés et sans opérateurs, substitutions ou variables du shell (comme ;, |, &, $ ou `).\n\nCommande fournie : %@";
 "Utils.virtualizationNotSupported" = "La machine virtuelle ne peut pas démarrer car Apple Virtualization Framework n’est pas pris en charge avec cette VM.";
 "Utils.workingPathError" = "Commande Qemu incorrecte fournie : L’exécutable fourni ne s’exécute pas dans le chemin attendu.\n\nChemin attendu : \"%@\".\n\nCommande fournie : %@";
+"VMImportExportError.fileOutsidePackage" = "« %@ » se trouve hors du paquet de la machine virtuelle et ne peut donc pas être importé.";
 "VMImportExportError.hostUnsupported" = "« %@ » ne peut pas s'exécuter sur ce Mac en tant que VM Apple.";
 "VMImportExportError.linkedDrives" = "La VM a des disques liés à un modèle : convertissez-la d'abord en clone complet, puis exportez-la de nouveau.";
 "VMImportExportError.notParallelsVM" = "« %@ » n'est pas une machine virtuelle Parallels que MacMulator peut importer.";
 "VMImportExportError.parallelsDiskInvalid" = "Le disque « %@ » ne peut pas être importé : sa description est endommagée ou ne correspond pas à son image.";
-"VMImportExportError.parallelsDiskOutside" = "« %@ » se trouve hors du paquet de la machine virtuelle et ne peut donc pas être importé.";
 "VMImportExportError.parallelsDiskUnsupported" = "Le disque « %@ » ne peut pas être importé : il a des instantanés ou est divisé en plusieurs fichiers. Supprimez ses instantanés dans Parallels Desktop, puis importez de nouveau la VM.";
 "VMImportExportError.parallelsFirmwareUnknown" = "« %@ » utilise un firmware que MacMulator ne connaît pas et ne peut donc pas être importée.";
 "VMImportExportError.parallelsMacUnsupported" = "« %@ » est une machine virtuelle macOS Intel : seul MacMulator Enthusiast peut l'importer.";

@@ -488,11 +488,11 @@
 "Utils.unsupportedCommandSyntax" = "Comando Qemu incorrecto: debe ser una línea de comandos de Qemu simple, con todas las comillas cerradas y sin operadores, sustituciones ni variables del shell (como ;, |, &, $ o `).\n\nEl comando indicado era: %@";
 "Utils.virtualizationNotSupported" = "La VM no se puede arrancar porque Apple Virtualization Framework no es compatible con esta VM.";
 "Utils.workingPathError" = "Comando Qemu incorrecto: el ejecutable indicado no se ejecuta en la ruta correcta. \n\nLa ruta esperada es: \"%@\".\n\nEl comando indicado era: %@";
+"VMImportExportError.fileOutsidePackage" = "“%@” está fuera del paquete de la máquina virtual, por lo que no se puede importar.";
 "VMImportExportError.hostUnsupported" = "“%@” no se puede ejecutar en este Mac como VM de Apple.";
 "VMImportExportError.linkedDrives" = "La VM tiene unidades enlazadas a una plantilla: conviértela primero en un clon completo y vuelve a exportarla.";
 "VMImportExportError.notParallelsVM" = "“%@” no es una máquina virtual de Parallels que MacMulator pueda importar.";
 "VMImportExportError.parallelsDiskInvalid" = "El disco “%@” no se puede importar: su descripción está dañada o no corresponde a su imagen.";
-"VMImportExportError.parallelsDiskOutside" = "“%@” está fuera del paquete de la máquina virtual, por lo que no se puede importar.";
 "VMImportExportError.parallelsDiskUnsupported" = "El disco “%@” no se puede importar: tiene instantáneas o está dividido en varios archivos. Elimina sus instantáneas en Parallels Desktop y vuelve a importar la VM.";
 "VMImportExportError.parallelsFirmwareUnknown" = "“%@” usa un firmware que MacMulator no conoce, por lo que no se puede importar.";
 "VMImportExportError.parallelsMacUnsupported" = "“%@” es una máquina virtual macOS de Intel: solo MacMulator Enthusiast puede importarla.";

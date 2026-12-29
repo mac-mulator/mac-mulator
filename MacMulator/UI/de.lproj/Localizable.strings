@@ -488,11 +488,11 @@
 "Utils.unsupportedCommandSyntax" = "Falscher Qemu-Befehl angegeben: Er muss eine einfache Qemu-Befehlszeile sein, mit geschlossenen Anführungszeichen und ohne Shell-Operatoren, Ersetzungen oder Variablen (wie ;, |, &, $ oder `).\n\nAngegebener Befehl: %@";
 "Utils.virtualizationNotSupported" = "Die VM kann nicht gestartet werden, da das Apple Virtualization Framework für diese VM nicht unterstützt wird.";
 "Utils.workingPathError" = "Falscher Qemu-Befehl angegeben: Das angegebene Programm läuft nicht im richtigen Pfad. \n\nErwarteter Pfad: \"%@\".\n\nAngegebener Befehl: %@";
+"VMImportExportError.fileOutsidePackage" = "„%@“ liegt außerhalb des Pakets der virtuellen Maschine und kann daher nicht importiert werden.";
 "VMImportExportError.hostUnsupported" = "„%@“ kann auf diesem Mac nicht als Apple-VM ausgeführt werden.";
 "VMImportExportError.linkedDrives" = "Die VM hat Laufwerke, die mit einer Vorlage verknüpft sind: Wandle sie zuerst in einen vollständigen Klon um und exportiere sie dann erneut.";
 "VMImportExportError.notParallelsVM" = "„%@“ ist keine Parallels-VM, die MacMulator importieren kann.";
 "VMImportExportError.parallelsDiskInvalid" = "Das Laufwerk „%@“ kann nicht importiert werden: Seine Beschreibung ist beschädigt oder passt nicht zu seinem Image.";
-"VMImportExportError.parallelsDiskOutside" = "„%@“ liegt außerhalb des Pakets der virtuellen Maschine und kann daher nicht importiert werden.";
 "VMImportExportError.parallelsDiskUnsupported" = "Das Laufwerk „%@“ kann nicht importiert werden: Es hat Snapshots oder ist auf mehrere Dateien aufgeteilt. Lösche seine Snapshots in Parallels Desktop und importiere die VM dann erneut.";
 "VMImportExportError.parallelsFirmwareUnknown" = "„%@“ verwendet eine Firmware, die MacMulator nicht kennt, und kann daher nicht importiert werden.";
 "VMImportExportError.parallelsMacUnsupported" = "„%@“ ist eine Intel-macOS-VM: Nur MacMulator Enthusiast kann sie importieren.";

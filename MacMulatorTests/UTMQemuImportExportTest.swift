@@ -149,7 +149,7 @@ final class UTMQemuImportExportTest: XCTestCase {
 
             XCTAssertEqual(expected, FileManager.default.contents(atPath: vm.path + "/" + name), original.architecture)
             XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/utm-efi-variables.fd"))
-            XCTAssertTrue(try XCTUnwrap(qemuImg.invocations.last).contains(variablesPath))
+            XCTAssertTrue(try XCTUnwrap(qemuImg.invocations.last).contains { $0.hasSuffix(variablesPath) }, "the real path of the image is converted")
         }
     }
 
@@ -329,6 +329,45 @@ final class UTMQemuImportExportTest: XCTestCase {
         XCTAssertThrowsError(try importVM(utmPath))
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/Broken." + MacMulatorConstants.VM_EXTENSION).path))
+    }
+
+    func testImagesOutsideTheBundleAreNotImported() throws {
+        let secret = try makeSecret()
+        for (index, imageName) in ["../../../secret.txt", secret].enumerated() {
+            for imageType in ["Disk", "CD"] {
+                let utmPath = try export(makeVM("Image " + imageType + String(index), os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
+                try editConfiguration(utmPath) { configuration in
+                    configuration.drives = [.init(imageName: imageName, imageType: imageType, interface: "IDE", interfaceVersion: 1, identifier: UUID().uuidString, isReadOnly: false)]
+                }
+                assertFileOutside(utmPath)
+            }
+        }
+
+        let linked = try export(makeVM("Linked", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
+        let imageName = try XCTUnwrap(readConfiguration(linked).drives?.first?.imageName)
+        try replaceWithLink(linked + "/Data/" + imageName, to: secret)
+        assertFileOutside(linked)
+    }
+
+    func testVariablesAndTPMStateOutsideTheBundleAreNotImported() throws {
+        let secret = try makeSecret()
+        for name in ["efi_vars.fd", "tpmdata"] {
+            let original = try makeVM("Linked " + name, os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+            _ = try makeARMVariables(original, name: "efi-secure-vars-0.fd", template: "SECURE_EFI_VARS_ARM.fd")
+            let utmPath = try export(original)
+            try replaceWithLink(utmPath + "/Data/" + name, to: secret)
+
+            assertFileOutside(utmPath)
+        }
+    }
+
+    func testMissingVariablesAreNotAnError() throws {
+        let original = try makeVM("No Variables", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI)
+        _ = try makeARMVariables(original)
+        let utmPath = try export(original)
+        try FileManager.default.removeItem(atPath: utmPath + "/Data/efi_vars.fd")
+
+        XCTAssertEqual(QemuConstants.BOOT_UEFI, try importVM(utmPath).bootMode)
     }
 
     func testQemuVMsCanBeExported() throws {
@@ -551,6 +590,27 @@ final class UTMQemuImportExportTest: XCTestCase {
             offset = (offset + variable.count + 3) & ~3
         }
         return result
+    }
+
+    private func makeSecret() throws -> String {
+        let secret = root.appendingPathComponent("secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        return secret.path
+    }
+
+    private func replaceWithLink(_ path: String, to destination: String) throws {
+        try? FileManager.default.removeItem(atPath: path)
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: destination)
+    }
+
+    private func assertFileOutside(_ utmPath: String, line: UInt = #line) {
+        XCTAssertThrowsError(try importVM(utmPath), utmPath, line: line) { error in
+            guard case VMImportExportError.fileOutsidePackage = error else {
+                return XCTFail("\(error)", line: line)
+            }
+        }
+        let name = ((utmPath as NSString).lastPathComponent as NSString).deletingPathExtension
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/" + name + "." + MacMulatorConstants.VM_EXTENSION).path), line: line)
     }
 
     private func export(_ vm: VirtualMachine) throws -> String {
