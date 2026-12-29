@@ -191,9 +191,16 @@ class VMImportExportHelper {
         }
 
         let os = isMacOS ? QemuConstants.OS_MAC : QemuConstants.OS_LINUX
-        // UTM does not record the macOS version, so the VM gets the latest one, as from Parallels
-        let subtype = isMacOS ? QemuConstants.SUB_MAC_LATEST : QemuConstants.SUB_LINUX_GENERIC
         let architecture = configuration.system.architecture == UTM_ARCH_X64 ? QemuConstants.ARCH_X64 : QemuConstants.ARCH_ARM64
+        // UTM does not record the macOS version, so the VM gets the latest one, as from Parallels. The Linux distribution is
+        // only in the icon, which the user can also set to the one of another system
+        let information = configuration.information
+        let iconGuest = UTMQemuConfiguration.guestOS(icon: information.isIconCustom ? nil : information.icon, architecture: architecture)
+        let subtype = if isMacOS {
+            QemuConstants.SUB_MAC_LATEST
+        } else {
+            iconGuest.os == QemuConstants.OS_LINUX ? iconGuest.subtype : QemuConstants.SUB_LINUX_GENERIC
+        }
         let vmType = VMCreatorFactory().getVMType(os: os, subtype: subtype, architecture: architecture)
         guard vmType == MacMulatorConstants.APPLE_VM else {
             throw VMImportExportError.hostUnsupported(name: bundleName)
@@ -407,8 +414,59 @@ class VMImportExportHelper {
                 let interfaceType = Parallels.diskInterface(os: vm.os, mediaType: drive.mediaType)
                 hardDisks.append(Parallels.HardDisk(systemName: hddName, interfaceType: interfaceType, sizeInMegabytes: Int(geometry.sectors / 2048)))
             }
-            try Parallels(exporting: vm, hardDisks: hardDisks).xmlData().write(to: URL(fileURLWithPath: pvmPath + "/" + Parallels.CONFIG_NAME))
+            let configuration = Parallels(exporting: vm, hardDisks: hardDisks)
+            try configuration.xmlData().write(to: URL(fileURLWithPath: pvmPath + "/" + Parallels.CONFIG_NAME))
+            try exportParallelsBootEntries(of: vm, configuration: configuration, to: pvmPath)
             try verifyParallelsPackage(pvmPath, diskCount: hardDisks.count)
+        }
+    }
+
+    /// Without these entries, only the systems with a boot loader in the fallback path of their disk start in Parallels.
+    /// Windows always has it, so its VMs keep starting with a NVRAM made by Parallels
+    private static func exportParallelsBootEntries(of vm: VirtualMachine, configuration: ParallelsConfiguration, to pvmPath: String) throws {
+        // The NVRAM of the Intel VMs is not known
+        guard configuration.architecture == QemuConstants.ARCH_ARM64, vm.os != QemuConstants.OS_WIN else { return }
+        let name = if !Utils.isQemuVirtualMachine(vm) {
+            VirtualizationFrameworkSupport.EFI_VARIABLE_STORE_NAME + "-0"
+        } else if configuration.isSecureBootEnabled {
+            QemuConstants.MEDIATYPE_EFI_SECURE_VARS + "-0." + MacMulatorConstants.EFI_EXTENSION
+        } else {
+            QemuConstants.MEDIATYPE_EFI_VARS + "-0." + MacMulatorConstants.EFI_EXTENSION
+        }
+        // A VM that never started has no variables yet
+        guard let variables = FileManager.default.contents(atPath: vm.path + "/" + name),
+              let nvram = ParallelsConfiguration.nvram(bootEntriesFrom: variables)
+        else {
+            return
+        }
+        try nvram.write(to: URL(fileURLWithPath: pvmPath + "/" + ParallelsConfiguration.NVRAM_NAME))
+    }
+
+    private static func importParallelsBootEntries(from sourcePath: String, into vm: VirtualMachine) throws {
+        let isSecureBoot = vm.bootMode == QemuConstants.BOOT_UEFI_SECURE
+        guard vm.bootMode == QemuConstants.BOOT_UEFI || isSecureBoot, vm.os != QemuConstants.OS_WIN,
+              let nvramPath = try? locateInside(ParallelsConfiguration.NVRAM_NAME, in: sourcePath),
+              let nvram = FileManager.default.contents(atPath: nvramPath),
+              let variables = ParallelsConfiguration.efiVariables(nvram: nvram),
+              UTMQemuConfiguration.hasInstalledSystemBootEntry(variables)
+        else {
+            return
+        }
+        if isSecureBoot {
+            QemuUtils.populateUEFISecureConfig(virtualMachine: vm)
+        } else {
+            QemuUtils.populateUEFIConfig(virtualMachine: vm)
+        }
+        // The variables are in a file of their own on ARM, and at the start of the firmware on Intel
+        let name = if vm.architecture == QemuConstants.ARCH_ARM64 {
+            isSecureBoot ? QemuConstants.MEDIATYPE_EFI_SECURE_VARS : QemuConstants.MEDIATYPE_EFI_VARS
+        } else {
+            isSecureBoot ? QemuConstants.MEDIATYPE_EFI_SECURE : QemuConstants.MEDIATYPE_EFI
+        }
+        let url = URL(fileURLWithPath: vm.path + "/" + name + "-0." + MacMulatorConstants.EFI_EXTENSION)
+        // Only the entries: the store of Parallels has another size, and the variables of its own firmware
+        if let store = try? Data(contentsOf: url), let updatedStore = UTMQemuConfiguration.addingInstalledSystemBootEntries(from: variables, to: store) {
+            try updatedStore.write(to: url)
         }
     }
 
@@ -513,6 +571,7 @@ class VMImportExportHelper {
             try importParallelsDisks(configuration, from: sourcePath, into: vm, qemuPath: qemuPath, allowedExternalDisks: allowedExternalDisks, operation: operation, progress: progress)
             // An installed guest needs no drivers disc, and its boot index would make the firmware skip the disks without one
             QemuUtils.createAuxiliaryDriveFilesOnDisk(vm, withWindowsDrivers: false)
+            try importParallelsBootEntries(from: sourcePath, into: vm)
         }
         return vm
     }
@@ -1121,7 +1180,7 @@ extension UTMConfiguration {
 
         let resolution = Utils.parseDimensions(vm.displayResolution) ?? (width: 1920, height: 1200)
         self.init(
-            information: Information(name: vm.displayName, isIconCustom: false, icon: isMacOS ? "mac" : "linux", notes: vm.description.isEmpty ? nil : vm.description, uuid: UUID().uuidString),
+            information: Information(name: vm.displayName, isIconCustom: false, icon: UTMQemuConfiguration.icon(os: vm.os, subtype: vm.subtype), notes: vm.description.isEmpty ? nil : vm.description, uuid: UUID().uuidString),
             system: System(
                 architecture: vm.architecture == QemuConstants.ARCH_X64 ? Helper.UTM_ARCH_X64 : Helper.UTM_ARCH_ARM64,
                 cpuCount: vm.cpus,

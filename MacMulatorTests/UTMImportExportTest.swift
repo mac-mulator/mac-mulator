@@ -300,6 +300,37 @@ final class UTMImportExportTest: XCTestCase {
         }
     }
 
+    func testLinuxDistributionIsKept() throws {
+        for (subtype, icon) in [(QemuConstants.SUB_DEBIAN, "debian"), (QemuConstants.SUB_UBUNTU, "ubuntu"), (QemuConstants.SUB_LINUX_GENERIC, "linux")] {
+            let original = try makeLinuxVM("Distribution " + icon)
+            original.subtype = subtype
+            let utmPath = try export(original)
+            XCTAssertEqual(icon, try readConfiguration(utmPath).information.icon)
+
+            let vm = try importVM(utmPath)
+
+            XCTAssertEqual(QemuConstants.OS_LINUX, vm.os)
+            XCTAssertEqual(subtype, vm.subtype)
+            XCTAssertEqual(Utils.getVideoForSubType(QemuConstants.OS_LINUX, subtype), vm.videoDevice)
+        }
+    }
+
+    func testIconsOfOtherSystemsAreAGenericLinux() throws {
+        let cases: [(icon: String?, isCustom: Bool)] = [("windows-11", false), ("mac", false), ("unknown", false), (nil, false), ("debian", true)]
+        for (index, value) in cases.enumerated() {
+            let utmPath = try export(makeLinuxVM("Icon " + String(index)))
+            try editConfiguration(utmPath) { configuration in
+                configuration.information.icon = value.icon
+                configuration.information.isIconCustom = value.isCustom
+            }
+
+            let vm = try importVM(utmPath)
+
+            XCTAssertEqual(QemuConstants.OS_LINUX, vm.os)
+            XCTAssertEqual(QemuConstants.SUB_LINUX_GENERIC, vm.subtype, "\(value)")
+        }
+    }
+
     func testTemplatesCannotBeExported() throws {
         let vm = try makeLinuxVM("Template")
         vm.type = MacMulatorConstants.APPLE_TEMPLATE_VM

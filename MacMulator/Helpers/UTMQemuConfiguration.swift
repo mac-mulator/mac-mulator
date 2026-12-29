@@ -393,49 +393,115 @@ struct UTMQemuConfiguration: Codable {
     /// the setup have no file in their path, while the ones installers write point to a boot loader
     static func hasInstalledSystemBootEntry(_ firmware: Data) -> Bool {
         let variables = globalVariables(firmware)
-        guard let bootOrder = variables["BootOrder"] else { return false }
-        return stride(from: 0, to: bootOrder.count - 1, by: 2).contains { offset in
-            let number = Int(bootOrder[offset]) | Int(bootOrder[offset + 1]) << 8
-            return variables[String(format: "Boot%04X", number)].map(isInstalledSystemBootOption) ?? false
-        }
+        return bootEntryNumbers(variables).contains { variables[bootEntryName($0)].map(isInstalledSystemBootOption) ?? false }
     }
 
     static func globalVariables(_ firmware: Data) -> [String: [UInt8]] {
-        guard let volumeLength = variableStoreLength(firmware) else { return [:] }
+        var variables: [String: [UInt8]] = [:]
+        for variable in variableStoreContent(firmware)?.globalVariables ?? [] where variable.isAdded || variables[variable.name] == nil {
+            variables[variable.name] = variable.data
+        }
+        return variables
+    }
+
+    /// Copies the boot entries of the installed systems from a variable store to another one, of any size, before the entries
+    /// that it already has. Nil when there is nothing to copy, or no room for it
+    static func addingInstalledSystemBootEntries(from source: Data, to firmware: Data) -> Data? {
+        let sourceVariables = globalVariables(source)
+        let entries = bootEntryNumbers(sourceVariables).compactMap { number -> (number: Int, option: [UInt8])? in
+            // The entries with the path of a device of the virtual hardware do not work on another one
+            guard let option = sourceVariables[bootEntryName(number)], isInstalledSystemBootOption(option), isBootOptionOfPartition(option) else { return nil }
+            return (number, option)
+        }
+        guard !entries.isEmpty, let content = variableStoreContent(firmware) else { return nil }
+
+        let numbers = entries.map(\.number)
+        let order = numbers + bootEntryNumbers(globalVariables(firmware)).filter { !numbers.contains($0) }
+        let bootOrder = order.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        let variables = entries.map { (name: bootEntryName($0.number), data: $0.option) } + [(name: "BootOrder", data: bootOrder)]
+
+        var result = firmware
+        let names = Set(variables.map(\.name))
+        for variable in content.globalVariables where names.contains(variable.name) {
+            result[result.startIndex + variable.offset + 2] &= VARIABLE_DELETED
+        }
+        var offset = content.freeOffset
+        for (name, data) in variables {
+            let variable = encodedGlobalVariable(name: name, data: data)
+            guard offset + variable.count <= content.end else { return nil }
+            result.replaceSubrange(result.startIndex + offset ..< result.startIndex + offset + variable.count, with: variable)
+            offset = (offset + variable.count + 3) & ~3
+        }
+        return result
+    }
+
+    private static func bootEntryName(_ number: Int) -> String {
+        String(format: "Boot%04X", number)
+    }
+
+    private static func bootEntryNumbers(_ variables: [String: [UInt8]]) -> [Int] {
+        guard let bootOrder = variables["BootOrder"] else { return [] }
+        return stride(from: 0, to: bootOrder.count - 1, by: 2).map { Int(bootOrder[$0]) | Int(bootOrder[$0 + 1]) << 8 }
+    }
+
+    private static func encodedGlobalVariable(name: String, data: [UInt8]) -> Data {
+        let encodedName = (name + "\0").utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        let length: (Int) -> [UInt8] = { value in (0 ..< 4).map { UInt8(value >> (8 * $0) & 0xFF) } }
+        // Kept after a restart, and available both before and after the guest starts
+        let attributes = length(7)
+        // The monotonic count, the time stamp and the index of the public key are only used by the authenticated variables
+        let authentication = [UInt8](repeating: 0, count: 28)
+        let header = [0xAA, 0x55, UInt8(VARIABLE_ADDED), 0] + attributes + authentication
+        return Data(header + length(encodedName.count) + length(data.count) + GLOBAL_VARIABLE_GUID + encodedName + data)
+    }
+
+    private struct VariableStoreContent {
+        var globalVariables: [(name: String, data: [UInt8], isAdded: Bool, offset: Int)] = []
+        var freeOffset: Int
+        var end: Int
+    }
+
+    private static let VARIABLE_ADDED = 0x3F
+    private static let VARIABLE_DELETED: UInt8 = 0xFD
+    private static let GLOBAL_VARIABLE_GUID: [UInt8] = [0x61, 0xDF, 0xE4, 0x8B, 0xCA, 0x93, 0xD2, 0x11, 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C]
+
+    private static func variableStoreContent(_ firmware: Data) -> VariableStoreContent? {
+        guard let volumeLength = variableStoreLength(firmware) else { return nil }
         let store = [UInt8](firmware.prefix(volumeLength))
         let integer: (Int, Int) -> Int = { offset, size in
             (0 ..< size).reduce(0) { $0 | Int(store[offset + $1]) << (8 * $1) }
         }
-        // gEfiAuthenticatedVariableGuid: the variable format of the firmware of both UTM and MacMulator
+        // gEfiAuthenticatedVariableGuid: the variable format of the firmware of UTM, Parallels and MacMulator
         let storeSignature: [UInt8] = [0x78, 0x2C, 0xF3, 0xAA, 0x7B, 0x94, 0x9A, 0x43, 0xA1, 0x80, 0x2E, 0x14, 0x4E, 0xC3, 0x77, 0x92]
-        let globalVariableGUID: [UInt8] = [0x61, 0xDF, 0xE4, 0x8B, 0xCA, 0x93, 0xD2, 0x11, 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C]
         let storeHeaderLength = 28
         let variableHeaderLength = 60
-        let stateAdded = 0x3F
         let stateBeingReplaced = 0x3E
 
-        guard store.count >= 0x32 else { return [:] }
+        guard store.count >= 0x32 else { return nil }
         let storeOffset = integer(0x30, 2)
-        guard storeOffset + storeHeaderLength <= store.count, Array(store[storeOffset ..< storeOffset + 16]) == storeSignature else { return [:] }
+        guard storeOffset + storeHeaderLength <= store.count, Array(store[storeOffset ..< storeOffset + 16]) == storeSignature else { return nil }
         let end = min(storeOffset + integer(storeOffset + 16, 4), store.count)
 
-        var variables: [String: [UInt8]] = [:]
-        var offset = storeOffset + storeHeaderLength
+        var content = VariableStoreContent(freeOffset: storeOffset + storeHeaderLength, end: end)
+        var offset = content.freeOffset
         while offset + variableHeaderLength <= end, integer(offset, 2) == 0x55AA {
             let state = integer(offset + 2, 1)
             let nameOffset = offset + variableHeaderLength
             let dataOffset = nameOffset + integer(offset + 36, 4)
             let dataEnd = dataOffset + integer(offset + 40, 4)
-            guard dataEnd <= end else { break }
-            if state == stateAdded || state == stateBeingReplaced, Array(store[offset + 44 ..< nameOffset]) == globalVariableGUID {
+            // Nothing can be added after a damaged variable
+            guard dataEnd <= end else {
+                content.freeOffset = end
+                return content
+            }
+            if state == VARIABLE_ADDED || state == stateBeingReplaced, Array(store[offset + 44 ..< nameOffset]) == GLOBAL_VARIABLE_GUID {
                 let name = String(decoding: stride(from: nameOffset, to: dataOffset - 1, by: 2).map { UInt16(integer($0, 2)) }.prefix { $0 != 0 }, as: UTF16.self)
-                if state == stateAdded || variables[name] == nil {
-                    variables[name] = Array(store[dataOffset ..< dataEnd])
-                }
+                content.globalVariables.append((name, Array(store[dataOffset ..< dataEnd]), state == VARIABLE_ADDED, offset))
             }
             offset = (dataEnd + 3) & ~3
         }
-        return variables
+        content.freeOffset = offset
+        return content
     }
 
     private static func isInstalledSystemBootOption(_ option: [UInt8]) -> Bool {
@@ -444,11 +510,7 @@ struct UTMQemuConfiguration: Codable {
         let filePathSubtype: UInt8 = 4
         // Attributes, length of the device path, description and device path
         guard option.count >= 6, option[0] & activeAttribute != 0 else { return false }
-        var offset = 6
-        while offset + 1 < option.count, option[offset] != 0 || option[offset + 1] != 0 {
-            offset += 2
-        }
-        offset += 2
+        var offset = devicePathOffset(option)
         let end = min(offset + (Int(option[4]) | Int(option[5]) << 8), option.count)
         while offset + 4 <= end {
             if option[offset] == mediaType, option[offset + 1] == filePathSubtype {
@@ -459,6 +521,22 @@ struct UTMQemuConfiguration: Codable {
             offset += length
         }
         return false
+    }
+
+    private static func isBootOptionOfPartition(_ option: [UInt8]) -> Bool {
+        let mediaType: UInt8 = 4
+        let hardDriveSubtype: UInt8 = 1
+        let offset = devicePathOffset(option)
+        return offset + 1 < option.count && option[offset] == mediaType && option[offset + 1] == hardDriveSubtype
+    }
+
+    private static func devicePathOffset(_ option: [UInt8]) -> Int {
+        // The description comes after the attributes and the length of the device path, and ends with a null character
+        var offset = 6
+        while offset + 1 < option.count, option[offset] != 0 || option[offset + 1] != 0 {
+            offset += 2
+        }
+        return offset + 2
     }
 
     static func qcow2VirtualSize(_ path: String) -> Int64? {

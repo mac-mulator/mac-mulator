@@ -39,6 +39,9 @@ struct ParallelsConfiguration {
     }
 
     static let CONFIG_NAME = "config.pvs"
+    static let NVRAM_NAME = "NVRAM.dat"
+    static let NVRAM_SIZE = 0x5E000
+    static let NVRAM_VOLUME_OFFSET = 0x10000
     static let DISK_DESCRIPTOR_NAME = "DiskDescriptor.xml"
     static let DISK_EXTENSION = "hdd"
     static let IMAGE_EXTENSION = "hds"
@@ -46,6 +49,23 @@ struct ParallelsConfiguration {
     /// The version of Parallels Desktop that made the VM which "xmlData" takes its elements and "_patch" attributes from.
     /// They belong together: to move to another version, compare all of them with a new VM made by it
     static let APP_VERSION = "27.1.0-58756"
+
+    /// The headers of the EDK II volume in the NVRAM of the ARM VMs, with their checksums, and of its empty variable store
+    private static let NVRAM_VOLUME_HEADER = Data([
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x8D, 0x2B, 0xF1, 0xFF, 0x96, 0x76, 0x8B, 0x4C, 0xA9, 0x85, 0x27, 0x47, 0x07, 0x5B, 0x4F, 0x50,
+        0x00, 0xE0, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x5F, 0x46, 0x56, 0x48, 0x36, 0x0E, 0x00, 0x00,
+        0x48, 0x00, 0xEA, 0x09, 0x00, 0x00, 0x00, 0x02, 0x1A, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x78, 0x2C, 0xF3, 0xAA, 0x7B, 0x94, 0x9A, 0x43,
+        0xA1, 0x80, 0x2E, 0x14, 0x4E, 0xC3, 0x77, 0x92, 0xB8, 0x9F, 0x01, 0x00, 0x5A, 0xFE, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ])
+    /// The header of the area with the writes in progress, which comes after the variable store
+    private static let NVRAM_WORKING_BLOCK_OFFSET = 0x2A000
+    private static let NVRAM_WORKING_BLOCK_HEADER = Data([
+        0x2B, 0x29, 0x58, 0x9E, 0x68, 0x7C, 0x7D, 0x49, 0xA0, 0xCE, 0x65, 0x00, 0xFD, 0x9F, 0x1B, 0x95,
+        0xB5, 0x0A, 0xB8, 0x40, 0xFE, 0xFF, 0xFF, 0xFF, 0xE0, 0x9F, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
 
     static let OS_TYPE_MAC = 7
     static let OS_TYPE_WINDOWS = 8
@@ -158,6 +178,23 @@ struct ParallelsConfiguration {
         default:
             nil
         }
+    }
+
+    /// The variables in the NVRAM of a VM, as the firmware sees them
+    static func efiVariables(nvram: Data) -> Data? {
+        guard nvram.count > NVRAM_VOLUME_OFFSET else { return nil }
+        let volume = Data(nvram.dropFirst(NVRAM_VOLUME_OFFSET))
+        return UTMQemuConfiguration.variableStoreLength(volume) == nil ? nil : volume
+    }
+
+    /// The NVRAM of an ARM VM that never started, with the boot entries of the systems installed in it. The firmware of
+    /// Parallels adds its own variables, Secure Boot keys included, when the VM starts. Nil if there are no entries
+    static func nvram(bootEntriesFrom variables: Data) -> Data? {
+        var volume = Data(repeating: 0xFF, count: NVRAM_SIZE - NVRAM_VOLUME_OFFSET)
+        volume.replaceSubrange(0 ..< NVRAM_VOLUME_HEADER.count, with: NVRAM_VOLUME_HEADER)
+        let workingBlockOffset = NVRAM_WORKING_BLOCK_OFFSET - NVRAM_VOLUME_OFFSET
+        volume.replaceSubrange(workingBlockOffset ..< workingBlockOffset + NVRAM_WORKING_BLOCK_HEADER.count, with: NVRAM_WORKING_BLOCK_HEADER)
+        return UTMQemuConfiguration.addingInstalledSystemBootEntries(from: variables, to: volume).map { Data(count: NVRAM_VOLUME_OFFSET) + $0 }
     }
 
     var isEfiEnabled: Bool {

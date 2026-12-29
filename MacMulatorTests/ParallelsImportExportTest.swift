@@ -663,6 +663,120 @@ final class ParallelsImportExportTest: XCTestCase {
         XCTAssertFalse(Utils.isParallelsExportSupported(vm), "the disks are converted by qemu-img")
     }
 
+    func testExportKeepsTheBootEntriesOfTheInstalledSystem() throws {
+        for (bootMode, name, template) in [(QemuConstants.BOOT_UEFI, "efi-vars-0.fd", "EFI_VARS_ARM.fd"), (QemuConstants.BOOT_UEFI_SECURE, "efi-secure-vars-0.fd", "SECURE_EFI_VARS_ARM.fd")] {
+            let vm = try makeQemuVM("Installed " + bootMode, os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64)
+            vm.bootMode = bootMode
+            try addingVariables(installedVariables, to: readFirmware(template)).write(to: URL(fileURLWithPath: vm.path + "/" + name))
+
+            let nvram = try XCTUnwrap(FileManager.default.contents(atPath: export(vm) + "/NVRAM.dat"), bootMode)
+
+            XCTAssertEqual(385_024, nvram.count, "the size of the one Parallels makes")
+            let variables = try UTMQemuConfiguration.globalVariables(XCTUnwrap(ParallelsConfiguration.efiVariables(nvram: nvram)))
+            XCTAssertEqual(["Boot0003", "BootOrder"], variables.keys.sorted(), "the entries of the virtual hardware and the Secure Boot keys are those of Parallels")
+            XCTAssertEqual([UInt8](bootOption("debian", path: EfiPaths.bootLoaderPath)), variables["Boot0003"])
+            XCTAssertEqual([3, 0], variables["BootOrder"])
+        }
+    }
+
+    func testAppleVMExportKeepsTheBootEntriesOfTheInstalledSystem() throws {
+        let vm = try makeQemuVM("Apple", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64)
+        vm.type = MacMulatorConstants.APPLE_VM
+        try addingVariables(installedVariables, to: readFirmware("EFI_VARS_ARM.fd")).write(to: URL(fileURLWithPath: vm.path + "/efi-var-store-0"))
+
+        let nvram = try XCTUnwrap(FileManager.default.contents(atPath: export(vm) + "/NVRAM.dat"))
+
+        let variables = try UTMQemuConfiguration.globalVariables(XCTUnwrap(ParallelsConfiguration.efiVariables(nvram: nvram)))
+        XCTAssertEqual([3, 0], variables["BootOrder"])
+    }
+
+    func testExportWithoutAnInstalledSystemLeavesTheNVRAMToParallels() throws {
+        let neverStarted = try makeQemuVM("Never started", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64)
+        XCTAssertFalse(try FileManager.default.fileExists(atPath: export(neverStarted) + "/NVRAM.dat"))
+
+        let withoutEntries = try makeQemuVM("Without entries", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64)
+        try addingVariables([("Boot0002", bootOption("UEFI Misc Device", path: EfiPaths.pciDiskPath)), ("BootOrder", Data([2, 0]))], to: readFirmware("EFI_VARS_ARM.fd"))
+            .write(to: URL(fileURLWithPath: withoutEntries.path + "/efi-vars-0.fd"))
+        XCTAssertFalse(try FileManager.default.fileExists(atPath: export(withoutEntries) + "/NVRAM.dat"))
+    }
+
+    func testImportKeepsTheBootEntriesOfTheInstalledSystem() throws {
+        let linux = Self.windows11Configuration.replacingOccurrences(of: "<OsType>8</OsType>", with: "<OsType>9</OsType>").replacingOccurrences(of: "<OsNumber>2067<", with: "<OsNumber>2310<")
+        let cases = [
+            ("5", "0", "efi-vars-0.fd", "EFI_VARS_ARM.fd"), ("5", "1", "efi-secure-vars-0.fd", "SECURE_EFI_VARS_ARM.fd"),
+            ("1", "0", "efi-0.fd", "EFI_x64.fd"), ("1", "1", "efi-secure-0.fd", "SECURE_EFI_x64.fd"),
+        ]
+        for (efi, secureBoot, name, template) in cases {
+            let configuration = linux.replacingOccurrences(of: "<EfiEnabled>5<", with: "<EfiEnabled>" + efi + "<").replacingOccurrences(of: "<EfiSecureBoot>2<", with: "<EfiSecureBoot>" + secureBoot + "<")
+            let pvmPath = try makeParallelsVM("Installed " + name, configuration: configuration)
+            let nvram = try Data(count: 0x10000) + addingVariables(installedVariables, to: readFirmware("EFI_VARS_ARM.fd").prefix(0xC0000))
+            try nvram.write(to: URL(fileURLWithPath: pvmPath + "/NVRAM.dat"))
+
+            let vm = try importVM(pvmPath)
+
+            let original = try readFirmware(template)
+            let firmware = try XCTUnwrap(FileManager.default.contents(atPath: vm.path + "/" + name), name)
+            XCTAssertEqual(original.count, firmware.count, name)
+            let originalVariables = UTMQemuConfiguration.globalVariables(original)
+            let variables = UTMQemuConfiguration.globalVariables(firmware)
+            XCTAssertEqual([UInt8](bootOption("debian", path: EfiPaths.bootLoaderPath)), variables["Boot0003"], name)
+            XCTAssertEqual([3, 0], variables["BootOrder"].map { Array($0.prefix(2)) }, name)
+            XCTAssertEqual(originalVariables["Boot0001"], variables["Boot0001"], "the devices of Parallels do not exist here")
+            XCTAssertEqual(originalVariables["PK"], variables["PK"], name)
+            XCTAssertTrue(vm.drives.contains { $0.path == vm.path + "/" + name }, name)
+        }
+    }
+
+    func testImportIgnoresADamagedNVRAM() throws {
+        let linux = Self.windows11Configuration.replacingOccurrences(of: "<OsType>8</OsType>", with: "<OsType>9</OsType>").replacingOccurrences(of: "<EfiSecureBoot>2<", with: "<EfiSecureBoot>0<")
+        for (index, nvram) in [Data(), Data("nvram".utf8), Data(count: 385_024), Data(repeating: 0xFF, count: 385_024)].enumerated() {
+            let pvmPath = try makeParallelsVM("Damaged " + String(index), configuration: linux)
+            try nvram.write(to: URL(fileURLWithPath: pvmPath + "/NVRAM.dat"))
+            XCTAssertNoThrow(try importVM(pvmPath))
+        }
+    }
+
+    func testBootEntriesReplaceTheOnesWithTheSameNumber() throws {
+        let store = try Data(readFirmware("EFI_VARS_ARM.fd").prefix(0xC0000))
+        let target = addingVariables([
+            ("Boot0001", bootOption("UiApp", path: EfiPaths.firmwareFilePath)), ("Boot0003", bootOption("Shell", path: EfiPaths.firmwareFilePath)), ("BootOrder", Data([1, 0, 3, 0])),
+        ], to: store)
+
+        let result = try XCTUnwrap(UTMQemuConfiguration.addingInstalledSystemBootEntries(from: addingVariables(installedVariables, to: store), to: target))
+
+        let variables = UTMQemuConfiguration.globalVariables(result)
+        XCTAssertEqual(target.count, result.count)
+        XCTAssertEqual([3, 0, 1, 0], variables["BootOrder"], "the installed system starts first")
+        XCTAssertEqual([UInt8](bootOption("debian", path: EfiPaths.bootLoaderPath)), variables["Boot0003"])
+        XCTAssertEqual([UInt8](bootOption("UiApp", path: EfiPaths.firmwareFilePath)), variables["Boot0001"])
+        // The firmware takes the first valid variable with a name: the old ones have to be marked as deleted
+        let option = Data("Shell".utf16.flatMap { [UInt8($0), 0] })
+        let oldEntry = try XCTUnwrap(result.range(of: option)).lowerBound - 6 - 18 - 60
+        XCTAssertEqual([0xAA, 0x55, 0x3D], [UInt8](result[oldEntry ..< oldEntry + 3]))
+    }
+
+    func testBootEntriesNeedRoomInTheStore() throws {
+        let store = try Data(readFirmware("EFI_VARS_ARM.fd").prefix(0xC0000))
+        let source = addingVariables(installedVariables, to: store)
+        let storeSize = 0x3FFB8
+        // A variable that takes the whole store but 100 bytes
+        var full = addingVariables([("Filler", Data())], to: store)
+        withUnsafeBytes(of: UInt32(storeSize - 28 - 60 - 14 - 100).littleEndian) { full.replaceSubrange(0x64 + 40 ..< 0x64 + 44, with: $0) }
+
+        XCTAssertNil(UTMQemuConfiguration.addingInstalledSystemBootEntries(from: source, to: full))
+        XCTAssertNil(UTMQemuConfiguration.addingInstalledSystemBootEntries(from: store, to: store), "no entries")
+        XCTAssertNil(UTMQemuConfiguration.addingInstalledSystemBootEntries(from: source, to: Data()))
+    }
+
+    /// The variables of a VM with Debian: its entry, and the one the firmware makes for the disk
+    private var installedVariables: [(String, Data)] {
+        [
+            ("Boot0001", bootOption("UEFI Misc Device", path: EfiPaths.pciDiskPath)),
+            ("Boot0003", bootOption("debian", path: EfiPaths.bootLoaderPath)),
+            ("BootOrder", Data([1, 0, 3, 0])),
+        ]
+    }
+
     private func expectedEfiMode(_ vm: VirtualMachine) -> Int {
         vm.architecture == QemuConstants.ARCH_ARM64 ? ParallelsConfiguration.EFI_ARM64 : ParallelsConfiguration.EFI_X64
     }
