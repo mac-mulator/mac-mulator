@@ -63,6 +63,15 @@ class VMFilesTest: XCTestCase {
         XCTAssertEqual(["disk-0"], VirtualMachine.readFromPlist(vm.path, MacMulatorConstants.INFO_PLIST)?.drives.map(\.name))
     }
 
+    func testARMVariablesHaveNoBootEntries() throws {
+        // With the entries of another VM, the firmware puts the disk after the EFI shell, which starts instead of the guest
+        for template in ["EFI_VARS_ARM.fd", "SECURE_EFI_VARS_ARM.fd"] {
+            let variables = try UTMQemuConfiguration.globalVariables(XCTUnwrap(resource(template)))
+            XCTAssertEqual([], variables.keys.filter { $0 == "BootOrder" || $0.range(of: "^Boot[0-9A-F]{4}$", options: .regularExpression) != nil }, template)
+        }
+        XCTAssertNotNil(try UTMQemuConfiguration.globalVariables(XCTUnwrap(resource("SECURE_EFI_VARS_ARM.fd")))["PK"], "the Secure Boot keys stay")
+    }
+
     func testSecureBootUEFI() throws {
         let vm = makeVM(architecture: QemuConstants.ARCH_ARM64)
 

@@ -467,6 +467,8 @@ class VMImportExportHelper {
         let network = configuration.networkAdapters.first(where: \.isEnabled)
         let networkDevice = network.flatMap { parallelsNetworkCard($0, os: os) } ?? defaultNetworkCard(os, subtype, architecture: architecture)
         // The profile is for the architecture of this Mac: BIOS guests need a VGA card, and ARM ones cannot have it
+        // Windows on ARM gets ramfb, which it draws on without a virtio driver. Not virtio-ramfb: on some boots, not all, its
+        // framebuffer is lost when Windows starts, and the screen stays at "Display output is not active"
         let videoDevice = if isProfileOfGuest {
             Utils.getVideoForSubType(os, subtype)
         } else {

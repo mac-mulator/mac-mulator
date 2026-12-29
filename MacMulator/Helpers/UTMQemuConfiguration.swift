@@ -400,7 +400,7 @@ struct UTMQemuConfiguration: Codable {
         }
     }
 
-    private static func globalVariables(_ firmware: Data) -> [String: [UInt8]] {
+    static func globalVariables(_ firmware: Data) -> [String: [UInt8]] {
         guard let volumeLength = variableStoreLength(firmware) else { return [:] }
         let store = [UInt8](firmware.prefix(volumeLength))
         let integer: (Int, Int) -> Int = { offset, size in
