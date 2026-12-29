@@ -101,7 +101,7 @@ class VirtualMachine: Codable, Hashable {
         self.physicalBridgeNetworkDevice = physicalBridgeNetworkDevice
         self.videoDevice = videoDevice
         self.qemuDisplay = qemuDisplay
-        self.enable3DAcceleration = enable3DAcceleration
+        self.enable3DAcceleration = enable3DAcceleration && Utils.is3DAccelerationSupported(os: os)
         self.enableSpiceDisplay = enableSpiceDisplay
         self.hvf = hvf
         drives = []

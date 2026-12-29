@@ -199,12 +199,14 @@ class EditVMViewControllerVideo: NSViewController, NSComboBoxDataSource, NSCombo
                     virtualMachine.enableSpiceDisplay = true
                 }
 
+                let supported3D = Utils.is3DAccelerationSupported(os: virtualMachine.os)
+                accelDescriptionText.stringValue = NSLocalizedString(supported3D ? "EditVMViewControllerVideo.accelDescriptiontext" : "EditVMViewControllerVideo.accelNotSupportedOnWindows", comment: "")
                 let vmArchitecture = Utils.getMachineArchitecture(virtualMachine.architecture)
-                if Utils.hostArchitecture() != vmArchitecture || Utils.isRunningInEmulation() || !accelerationSupported {
+                if Utils.hostArchitecture() != vmArchitecture || Utils.isRunningInEmulation() || !accelerationSupported || !supported3D {
                     accelDescriptionText.isEnabled = false
                     accelDescriptionLabel.isEnabled = false
                     accelDescriptionSwitch.isEnabled = false
-                    accelDescriptionSwitch.toolTip = virtualMachine.os == QemuConstants.OS_MAC ? NSLocalizedString("EditVMViewControllerVideo.appleParavirtualizedGraphicsTooltipDisabled", comment: "") : NSLocalizedString("EditVMViewControllerVideo.accelAvailabilityTooltipDisabled", comment: "")
+                    accelDescriptionSwitch.toolTip = virtualMachine.os == QemuConstants.OS_MAC ? NSLocalizedString("EditVMViewControllerVideo.appleParavirtualizedGraphicsTooltipDisabled", comment: "") : NSLocalizedString(supported3D ? "EditVMViewControllerVideo.accelAvailabilityTooltipDisabled" : "EditVMViewControllerVideo.accelNotSupportedOnWindows", comment: "")
 
                     accelDescriptionSwitch.state = .off
                     virtualMachine.enable3DAcceleration = false

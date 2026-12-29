@@ -264,6 +264,7 @@
 "EditVMViewControllerVideo.accelAvailabilityTooltipEnabled" = "Intentar activar la aceleración 3D en la VM.";
 "EditVMViewControllerVideo.accelDescriptionLabel" = "Activar la aceleración 3D";
 "EditVMViewControllerVideo.accelDescriptiontext" = "MacMulator puede intentar activar la aceleración 3D en la VM invitada si detecta que el Qemu subyacente la admite. Esto podría hacer que la VM sea inestable.";
+"EditVMViewControllerVideo.accelNotSupportedOnWindows" = "La aceleración 3D no está disponible en las VM de Windows, porque MacMulator Tools no incluye un controlador 3D para Windows.";
 "EditVMViewControllerVideo.appleParavirtualizedGraphicsTooltipDisabled" = "Apple Paravirtualized Graphics no está activado, ya sea porque Qemu no lo admite o porque estás usando una versión invitada de macOS anterior a macOS Big Sur.";
 "EditVMViewControllerVideo.appleParavirtualizedGraphicsTooltipEnabled" = "Intentar activar Apple Paravirtualized Graphics para tener aceleración 3D en la VM.";
 "EditVMViewControllerVideo.enableAppleParavirtualizedGraphics" = "Activar Apple Paravirtualized Graphics";

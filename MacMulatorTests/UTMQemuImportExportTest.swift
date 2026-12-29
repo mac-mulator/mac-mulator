@@ -343,6 +343,16 @@ final class UTMQemuImportExportTest: XCTestCase {
         XCTAssertFalse(Utils.isUTMExportSupported(vm))
     }
 
+    func testWindowsExportHasNo3DAcceleration() throws {
+        let vm = try makeVM("Windows 3D", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        vm.videoDevice = QemuConstants.VGA_VIRTIO_GPU
+        vm.enable3DAcceleration = true
+
+        let configuration = try readConfiguration(export(vm))
+
+        XCTAssertFalse(try XCTUnwrap(configuration.displays?.first).hardware.contains("gl"))
+    }
+
     func testIntelMacExportBringsOpenCoreAndTheMacArguments() throws {
         try XCTSkipUnless(Utils.QEMU_MAC_GUESTS_SUPPORTED, "Qemu macOS guests are not supported in this flavor")
         let vm = try makeVM("Intel Mac", os: QemuConstants.OS_MAC, subtype: QemuConstants.SUB_MAC_HIGH_SIERRA, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI)

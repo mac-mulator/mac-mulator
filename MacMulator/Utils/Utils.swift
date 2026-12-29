@@ -1094,6 +1094,11 @@ class Utils {
         vm.qemuCommand == nil && vm.os != QemuConstants.OS_WIN && vm.os != QemuConstants.OS_MAC && isGuestAgentSupported(vm)
     }
 
+    /// MacMulator Tools for Windows have a display-only virtio GPU driver: no Windows guest can use 3D acceleration
+    static func is3DAccelerationSupported(os: String) -> Bool {
+        os != QemuConstants.OS_WIN
+    }
+
     static func isRtcInLocalTime(_ vm: VirtualMachine) -> Bool {
         // Windows and the PowerPC and 68k Mac systems keep the hardware clock in local time, Linux and the others in UTC
         vm.os == QemuConstants.OS_WIN || vm.os == QemuConstants.OS_MAC && [QemuConstants.ARCH_PPC, QemuConstants.ARCH_PPC64, QemuConstants.ARCH_68K].contains(vm.architecture)

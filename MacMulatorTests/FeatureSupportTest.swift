@@ -203,6 +203,13 @@ class FeatureSupportTest: XCTestCase {
         XCTAssertEqual("/opt/homebrew/bin", QemuUtils.getQemuPath(for: vm))
     }
 
+    func testNewWindowsVMsHaveNo3DAcceleration() {
+        for (os, subtype, expected) in [(QemuConstants.OS_WIN, QemuConstants.SUB_WINDOWS_11, false), (QemuConstants.OS_LINUX, QemuConstants.SUB_DEBIAN, true)] {
+            let vm = VirtualMachine(os: os, subtype: subtype, architecture: QemuConstants.ARCH_ARM64, path: "/VMs/Test.qvm", displayName: "Test", description: "", memory: 4096, cpus: 4, displayResolution: QemuConstants.RES_1280_768, displayOrigin: QemuConstants.ORIGIN, networkDevice: QemuConstants.NETWORK_VIRTIO_NET_PCI, physicalBridgeNetworkDevice: nil, videoDevice: QemuConstants.VGA_VIRTIO_GPU, qemuDisplay: QemuConstants.DISPLAY_DEFAULT, enable3DAcceleration: true, enableSpiceDisplay: true, hvf: true, macAddress: nil, type: MacMulatorConstants.QEMU_VM, bootMode: QemuConstants.BOOT_UEFI)
+            XCTAssertEqual(expected, vm.enable3DAcceleration, os)
+        }
+    }
+
     func testOpenGLVariantsOfVideoDevices() {
         XCTAssertEqual(QemuConstants.VGA_VIRTIO_GPU_GL, Utils.convertDeviceToGLVariant(QemuConstants.VGA_VIRTIO_GPU))
         XCTAssertEqual(QemuConstants.VGA_VIRTIO_GPU_GL_DEVICE, Utils.convertDeviceToGLVariant(QemuConstants.VGA_VIRTIO_GPU_DEVICE))

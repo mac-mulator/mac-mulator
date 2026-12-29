@@ -624,7 +624,7 @@ extension UTMQemuConfiguration {
                 // Never paravirtualized graphics: they draw through the main dispatch queue, which UTM blocks by running the
                 // main loop of Qemu in the main thread, so the screen would stay at "Guest has not initialized the display"
                 videoDevice = QemuConstants.VGA_VIRTIO
-            } else if vm.enable3DAcceleration == true {
+            } else if vm.enable3DAcceleration == true, Utils.is3DAccelerationSupported(os: vm.os) {
                 videoDevice = Utils.convertDeviceToGLVariant(videoDevice)
             }
             displays.append(Display(hardware: videoDevice, isDynamicResolution: true, upscalingFilter: "Linear", downscalingFilter: "Linear", isNativeResolution: false))

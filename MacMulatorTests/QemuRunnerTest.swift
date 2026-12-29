@@ -589,6 +589,22 @@ class QemuRunnerTest: XCTestCase {
         XCTAssertEqual(["default,show-cursor=off,gl=on"], values(of: "-display", in: arguments))
     }
 
+    func testWindowsVMsSavedWith3DAccelerationStartWithoutIt() throws {
+        for architecture in [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64] {
+            let vm = makeVirtualMachine(os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: architecture)
+            vm.videoDevice = QemuConstants.VGA_VIRTIO_GPU
+            for saved in [true, nil] as [Bool?] {
+                vm.enable3DAcceleration = saved
+
+                let arguments = try arguments(for: vm)
+
+                XCTAssertTrue(values(of: "-device", in: arguments).contains(QemuConstants.VGA_VIRTIO_GPU), architecture)
+                XCTAssertFalse(values(of: "-device", in: arguments).contains(QemuConstants.VGA_VIRTIO_GPU_GL), architecture)
+                XCTAssertFalse(arguments.contains { $0.contains("gl=on") }, architecture)
+            }
+        }
+    }
+
     func testConfiguredQemuDisplayIsUsed() throws {
         let vm = makeVirtualMachine(os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64)
         vm.qemuDisplay = "cocoa"

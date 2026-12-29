@@ -25,6 +25,11 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         QemuUtils.isSpiceSupported(managedVm)
     }
 
+    /// The Windows VMs created or imported when they could have 3D acceleration may still have it on
+    private var enable3DAcceleration: Bool? {
+        Utils.is3DAccelerationSupported(os: managedVm.os) ? managedVm.enable3DAcceleration : false
+    }
+
     private var nativeDisplayDisabled: Bool {
         spiceServerEnabled || Utils.isHeadless(managedVm)
     }
@@ -473,7 +478,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         let hvfConfigured = managedVm.hvf != nil ? managedVm.hvf! : Utils.getAccelForSubType(managedVm.os, managedVm.subtype)
         let networkDevice = getNetworkDevice()
         var videoDevice = managedVm.videoDevice != nil ? managedVm.videoDevice! : Utils.getVideoForSubType(managedVm.os, managedVm.subtype)
-        if managedVm.enable3DAcceleration ?? false {
+        if enable3DAcceleration ?? false {
             videoDevice = Utils.convertDeviceToGLVariant(videoDevice)
         }
 
@@ -486,7 +491,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
             .withCpus(managedVm.cpus)
             .withBootArg(computeBootArg(managedVm))
             .withDisplay(nativeDisplayDisabled ? QemuConstants.DISPLAY_NONE : managedVm.qemuDisplay)
-            .withEnable3D(managedVm.enable3DAcceleration ?? true)
+            .withEnable3D(enable3DAcceleration ?? true)
             .withEnableSpice(spiceServerEnabled, basePath: managedVm.path)
             .withShowCursor(false)
             .withMachine(QemuConstants.MACHINE_TYPE_Q35, [])
@@ -555,7 +560,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         let hvfConfigured = managedVm.hvf != nil ? managedVm.hvf! : Utils.getAccelForSubType(managedVm.os, managedVm.subtype)
         let networkDevice = getNetworkDevice()
         var videoDevice = managedVm.videoDevice != nil ? managedVm.videoDevice! : Utils.getVideoForSubType(managedVm.os, managedVm.subtype)
-        if managedVm.enable3DAcceleration ?? false {
+        if enable3DAcceleration ?? false {
             videoDevice = Utils.convertDeviceToGLVariant(videoDevice)
         }
 
@@ -566,7 +571,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
             .withMemory(managedVm.memory)
             .withAccel(isNative && hvfConfigured ? QemuConstants.ACCEL_HVF : nil)
             .withDisplay(nativeDisplayDisabled ? QemuConstants.DISPLAY_NONE : managedVm.qemuDisplay)
-            .withEnable3D(managedVm.enable3DAcceleration ?? false)
+            .withEnable3D(enable3DAcceleration ?? false)
             .withEnableSpice(spiceServerEnabled, basePath: managedVm.path)
             .withShowCursor(managedVm.os == QemuConstants.OS_LINUX ? true : false)
             .withSound(QemuConstants.SOUND_HDA)
