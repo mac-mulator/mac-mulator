@@ -428,7 +428,7 @@ class QemuRunnerTest: XCTestCase {
 
         let arguments = try arguments(for: vm)
 
-        XCTAssertEqual(["unix=on,addr=" + QemuUtils.spiceSocketPath(forVMAt: vm.path) + ",disable-ticketing=on"], values(of: "-spice", in: arguments))
+        XCTAssertEqual(["unix=on,addr=" + QemuUtils.spiceSocketPath(forVMAt: vm.path) + ",disable-ticketing=on,agent-mouse=off"], values(of: "-spice", in: arguments))
         XCTAssertEqual(["none,show-cursor=off"], values(of: "-display", in: arguments))
         XCTAssertTrue(values(of: "-chardev", in: arguments).contains("spicevmc,id=spicechannel0,name=vdagent"))
         XCTAssertTrue(values(of: "-chardev", in: arguments).contains("spiceport,id=webdav0,name=org.spice-space.webdav.0"))
@@ -849,7 +849,7 @@ class QemuRunnerTest: XCTestCase {
         vm.enableSpiceDisplay = true
         vm.enable3DAcceleration = true
 
-        XCTAssertEqual(["unix=on,addr=" + QemuUtils.spiceSocketPath(forVMAt: vm.path) + ",disable-ticketing=on,gl=on"], try values(of: "-spice", in: arguments(for: vm)))
+        XCTAssertEqual(["unix=on,addr=" + QemuUtils.spiceSocketPath(forVMAt: vm.path) + ",disable-ticketing=on,gl=on,agent-mouse=off"], try values(of: "-spice", in: arguments(for: vm)))
     }
 
     func testHeadlessSpiceVMSharesFoldersThroughVirtFS() throws {

@@ -43,6 +43,7 @@ class QemuCommandBuilder {
     var cloudInitVolume: String?
     var network: String?
     var spice: String?
+    var spiceDevices: String?
     var portMappings: [PortMapping] = []
     var qmpSocketPath: String?
     var guestAgentSocketPath: String?
@@ -109,8 +110,8 @@ class QemuCommandBuilder {
             if enable3d ?? false {
                 glOption = ",gl=on"
             }
-            spice = FORMATTER + "-spice unix=on,addr=" + Utils.shellQuote(QemuUtils.spiceSocketPath(forVMAt: basePath)) + ",disable-ticketing=on" + glOption +
-                FORMATTER + "-chardev spicevmc,id=spicechannel0,name=vdagent" +
+            spice = FORMATTER + "-spice unix=on,addr=" + Utils.shellQuote(QemuUtils.spiceSocketPath(forVMAt: basePath)) + ",disable-ticketing=on" + glOption
+            spiceDevices = FORMATTER + "-chardev spicevmc,id=spicechannel0,name=vdagent" +
                 FORMATTER + "-device virtserialport,chardev=spicechannel0,name=com.redhat.spice.0" +
                 FORMATTER + "-chardev spiceport,id=webdav0,name=org.spice-space.webdav.0" +
                 FORMATTER + "-device virtserialport,chardev=webdav0,name=org.spice-space.webdav.0"
@@ -393,6 +394,14 @@ class QemuCommandBuilder {
         }
         if let spice {
             cmd += " " + spice
+            if device.contains(QemuConstants.USB_TABLET) {
+                // Once its agent runs in the guest, SPICE sends the pointer to it and no longer to the tablet. On Windows with
+                // the virtio-gpu driver the agent can drop every event, so keep to the tablet, which needs no guest software
+                cmd += ",agent-mouse=off"
+            }
+            if let spiceDevices {
+                cmd += spiceDevices
+            }
         }
         for (index, share) in virtFSShares.enumerated() {
             // With security_model=none, Qemu reads and writes as the Mac user and ignores the ownership set by the guest
