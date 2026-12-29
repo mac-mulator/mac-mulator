@@ -151,7 +151,7 @@ class VMImportExportHelper {
         }
     }
 
-    static func importVmFromUTM(sourcePath: String, into folderPath: String? = nil) throws -> VirtualMachine {
+    static func importVmFromUTM(sourcePath: String, into folderPath: String? = nil, qemuPath: String = QemuUtils.getQemuPath()) throws -> VirtualMachine {
         let bundleName = (sourcePath as NSString).lastPathComponent
         let data = try Data(contentsOf: URL(fileURLWithPath: sourcePath + "/" + UTM_CONFIG_NAME))
         let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
@@ -168,7 +168,7 @@ class VMImportExportHelper {
             guard let configuration = try? PropertyListDecoder().decode(UTMQemuConfiguration.self, from: data) else {
                 throw VMImportExportError.unsupportedUTMVM(name: bundleName)
             }
-            return try importQemuVmFromUTM(configuration, sourcePath: sourcePath, into: folderPath)
+            return try importQemuVmFromUTM(configuration, sourcePath: sourcePath, into: folderPath, qemuPath: qemuPath)
         default:
             throw VMImportExportError.unsupportedUTMVM(name: bundleName)
         }
@@ -621,7 +621,7 @@ class VMImportExportHelper {
         return Int64(bitPattern: header.subdata(in: 24 ..< 32).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self).bigEndian })
     }
 
-    private static func importQemuVmFromUTM(_ configuration: UTMQemuConfiguration, sourcePath: String, into folderPath: String?) throws -> VirtualMachine {
+    private static func importQemuVmFromUTM(_ configuration: UTMQemuConfiguration, sourcePath: String, into folderPath: String?, qemuPath: String) throws -> VirtualMachine {
         typealias UTM = UTMQemuConfiguration
         let bundleName = (sourcePath as NSString).lastPathComponent
         let vmName = (bundleName as NSString).deletingPathExtension
@@ -635,6 +635,10 @@ class VMImportExportHelper {
         let information = configuration.information
         var (os, subtype) = UTM.guestOS(icon: information.isIconCustom ? nil : information.icon, architecture: architecture)
         var additionalArguments = configuration.qemu.additionalArguments ?? []
+        if subtype == QemuConstants.SUB_WINDOWS_10, architecture != QemuConstants.ARCH_X86, configuration.qemu.hasUefiBoot, configuration.isSecureBootUsed {
+            // UTM gives the same icon to Windows 10 and 11 VMs. Only Windows 11 ones have a TPM here, where the guest may have its keys
+            subtype = QemuConstants.SUB_WINDOWS_11
+        }
         let isIntelMac = os == QemuConstants.OS_MAC && architecture == QemuConstants.ARCH_X64
         if isIntelMac {
             (subtype, additionalArguments) = UTM.intelMacGuest(arguments: additionalArguments, hvf: configuration.qemu.hasHypervisor)
@@ -694,7 +698,7 @@ class VMImportExportHelper {
             try importUTMQemuDrives(configuration, from: dataPath, into: vm)
             // An installed guest needs no drivers disc, and its boot index would make the firmware skip the disks without one
             QemuUtils.createAuxiliaryDriveFilesOnDisk(vm, withWindowsDrivers: false)
-            try importUTMQemuEfiVariables(from: dataPath, into: vm)
+            try importUTMQemuEfiVariables(from: dataPath, into: vm, qemuPath: qemuPath)
             try importUTMQemuTPMState(from: dataPath, into: vm)
             if !additionalArguments.isEmpty {
                 // MacMulator has no extra arguments: they go after its own command, which becomes the custom command of the VM
@@ -746,7 +750,7 @@ class VMImportExportHelper {
         }
     }
 
-    private static func importUTMQemuEfiVariables(from dataPath: String, into vm: VirtualMachine) throws {
+    private static func importUTMQemuEfiVariables(from dataPath: String, into vm: VirtualMachine, qemuPath: String) throws {
         let isSecureBoot = vm.bootMode == QemuConstants.BOOT_UEFI_SECURE
         guard vm.bootMode == QemuConstants.BOOT_UEFI || isSecureBoot else { return }
         if isSecureBoot {
@@ -757,7 +761,7 @@ class VMImportExportHelper {
         // Without the UTM variable store the firmware starts from its defaults, and boots from the fallback path of the disk
         // The boot order of UTM only works here with the entry of an installed system: without one, the firmware
         // replaces the entry of the disk with a new one after the EFI shell, which would start instead of the guest
-        guard let variables = FileManager.default.contents(atPath: dataPath + "/" + UTM_EFI_VARIABLE_STORE_NAME),
+        guard let variables = try readUTMQemuEfiVariables(dataPath + "/" + UTM_EFI_VARIABLE_STORE_NAME, into: vm, qemuPath: qemuPath),
               UTMQemuConfiguration.hasInstalledSystemBootEntry(variables)
         else {
             return
@@ -780,6 +784,18 @@ class VMImportExportHelper {
             firmware.replaceSubrange(0 ..< length, with: variables)
             try firmware.write(to: url)
         }
+    }
+
+    private static func readUTMQemuEfiVariables(_ path: String, into vm: VirtualMachine, qemuPath: String) throws -> Data? {
+        guard UTMQemuConfiguration.qcow2VirtualSize(path) != nil else {
+            return FileManager.default.contents(atPath: path)
+        }
+        // UTM 5 keeps the variables in a qcow2 image. They cannot be left behind: they have the boot entry of the guest and
+        // the Secure Boot certificates, without which the firmware refuses the newer Windows boot loaders ("Access Denied")
+        let rawPath = vm.path + "/utm-efi-variables." + MacMulatorConstants.EFI_EXTENSION
+        defer { try? FileManager.default.removeItem(atPath: rawPath) }
+        try convertImage(path, from: QemuConstants.FORMAT_QCOW2, to: rawPath, format: QemuConstants.FORMAT_RAW, qemuPath: qemuPath, operation: nil, progress: nil)
+        return FileManager.default.contents(atPath: rawPath)
     }
 
     private static func importUTMQemuTPMState(from dataPath: String, into vm: VirtualMachine) throws {

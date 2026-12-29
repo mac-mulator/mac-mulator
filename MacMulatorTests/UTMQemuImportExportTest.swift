@@ -132,6 +132,55 @@ final class UTMQemuImportExportTest: XCTestCase {
         XCTAssertEqual(firmware.count, imported.count)
     }
 
+    func testImportConvertsTheQcow2VariablesOfUTM5() throws {
+        let intel = try makeVM("Intel", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let firmware = try makeX64Firmware(intel, name: "efi-secure-0.fd", template: "SECURE_EFI_x64.fd")
+        let arm = try makeVM("ARM", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let armVariables = try makeARMVariables(arm, name: "efi-secure-vars-0.fd", template: "SECURE_EFI_VARS_ARM.fd")
+        let qemuImg = try FakeQemuImg(in: root)
+
+        for (original, variables, name, expected) in [(intel, firmware.prefix(0x84000), "efi-secure-0.fd", firmware), (arm, armVariables, "efi-secure-vars-0.fd", armVariables)] {
+            let utmPath = try export(original)
+            let variablesPath = utmPath + "/Data/efi_vars.fd"
+            try makeQcow2Image(variablesPath, virtualSize: Int64(variables.count))
+            try qemuImg.setConvertedImage(Data(variables))
+
+            let vm = try importVM(utmPath, qemuPath: qemuImg.path)
+
+            XCTAssertEqual(expected, FileManager.default.contents(atPath: vm.path + "/" + name), original.architecture)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/utm-efi-variables.fd"))
+            XCTAssertTrue(try XCTUnwrap(qemuImg.invocations.last).contains(variablesPath))
+        }
+    }
+
+    func testImportFailsWhenTheQcow2VariablesCannotBeConverted() throws {
+        let original = try makeVM("Broken", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let utmPath = try export(original)
+        try makeQcow2Image(utmPath + "/Data/efi_vars.fd", virtualSize: 0x84000)
+        let qemuImg = try FakeQemuImg(in: root)
+        try qemuImg.fail(exitCode: 1, message: "broken image")
+
+        XCTAssertThrowsError(try importVM(utmPath, qemuPath: qemuImg.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/Broken." + MacMulatorConstants.VM_EXTENSION).path))
+    }
+
+    func testWindowsVMsWithATPMAreImportedAsWindows11() throws {
+        let original = try makeVM("Icon", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let permanentState = Data("tpm state".utf8)
+        try FileManager.default.createDirectory(atPath: original.path + "/tpm", withIntermediateDirectories: true)
+        try permanentState.write(to: URL(fileURLWithPath: original.path + "/tpm/tpm2-00.permall"))
+        let utmPath = try export(original)
+        try editConfiguration(utmPath) { $0.information.icon = "windows" }
+
+        let windows11 = try importVM(utmPath)
+        XCTAssertEqual(QemuConstants.SUB_WINDOWS_11, windows11.subtype)
+        XCTAssertEqual(permanentState, FileManager.default.contents(atPath: windows11.path + "/tpm/tpm2-00.permall"))
+        try FileManager.default.removeItem(atPath: windows11.path)
+
+        try editConfiguration(utmPath) { $0.qemu.hasTPMDevice = false }
+        XCTAssertEqual(QemuConstants.SUB_WINDOWS_10, try importVM(utmPath).subtype)
+    }
+
     func testImportWithoutAnInstalledSystemEntryUsesTheDefaultVariables() throws {
         for (architecture, template, name) in [(QemuConstants.ARCH_ARM64, "EFI_VARS_ARM.fd", "efi-vars-0.fd"), (QemuConstants.ARCH_X64, "EFI_x64.fd", "efi-0.fd")] {
             let original = try makeVM("Cloud image " + architecture, os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: architecture, bootMode: QemuConstants.BOOT_UEFI)
@@ -501,8 +550,8 @@ final class UTMQemuImportExportTest: XCTestCase {
         return folder.path + "/" + vm.displayName + "." + VMImportExportHelper.UTM_EXTENSION
     }
 
-    private func importVM(_ utmPath: String) throws -> VirtualMachine {
-        try VMImportExportHelper.importVmFromUTM(sourcePath: utmPath, into: root.appendingPathComponent("Imported").path)
+    private func importVM(_ utmPath: String, qemuPath: String = QemuUtils.getQemuPath()) throws -> VirtualMachine {
+        try VMImportExportHelper.importVmFromUTM(sourcePath: utmPath, into: root.appendingPathComponent("Imported").path, qemuPath: qemuPath)
     }
 
     private func readConfiguration(_ utmPath: String) throws -> UTMQemuConfiguration {
