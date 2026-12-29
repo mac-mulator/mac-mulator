@@ -11,6 +11,7 @@
 #   - the virtio GPU driver is the standard display-only viogpudo of Fedora's
 #     virtio-win, with its VioGpu Resolution Service (vgpusrv) for automatic
 #     resolution: UTM's build crashes and restarts the VM while installing.
+#     Its viogpuap.exe is built from source with fixes, see viogpuap/README.md.
 #     The experimental 3D driver (viogpu3d) and the Graphics Acceleration
 #     page are gone, and the 3D driver is removed when UTM's tools installed it
 #   - the firmware display fallback is never changed, by install or uninstall
@@ -460,6 +461,9 @@ Function ${un}StopServices
 
   push "vgpusrv"
   Call ${un}StopService
+  # Its helpers in the user sessions can outlive it, and an open program cannot be replaced
+  nsExec::ExecToLog 'taskkill.exe /F /IM viogpuap.exe'
+  pop $0
 
   push "MacMulatorSensors"
   Call ${un}StopService

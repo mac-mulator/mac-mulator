@@ -47,11 +47,12 @@ and copies it into the app. The first build downloads the inputs, about 1 GB, ca
 
 The script and the NSIS helpers are in this folder. The binaries are not: they're taken, unchanged, from
 UTM Guest Tools 0.1.271 (`utm-guest-tools-0.1.271.iso`, release `v10.0.2-utm` of utmapp/qemu), except the
-virtio GPU driver, from Fedora's virtio-win 0.1.302 (`virtio-win-0.1.302.iso`):
+virtio GPU driver, from Fedora's virtio-win 0.1.302 (`virtio-win-0.1.302.iso`), and what is built from source:
 
 | Component | License |
 |---|---|
 | virtio-win drivers, including viogpudo | see `virtio-win_license.txt` |
+| `viogpuap.exe` of viogpudo (`viogpuap/`, built from source, with fixes) | BSD-3-Clause, see `viogpuap/LICENSE` |
 | SPICE vdagent | GPL-3.0-or-later |
 | SPICE WebDAV daemon (spice-webdavd) | GPL-2.0-or-later |
 | QEMU guest agent | GPL-2.0-only |
