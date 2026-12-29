@@ -218,6 +218,24 @@ final class UTMQemuImportExportTest: XCTestCase {
         XCTAssertFalse(UTMQemuConfiguration.hasInstalledSystemBootEntry(addingVariables([("Boot0003", Data([1, 0, 0, 0, 0xFF, 0xFF])), order], to: Data(store))))
     }
 
+    func testDamagedBootOrder() throws {
+        let store = try Data(readFirmware("EFI_VARS_ARM.fd").prefix(0xC0000))
+        let installed = ("Boot0003", bootOption("debian", path: EfiPaths.bootLoaderPath))
+        let source = addingVariables([installed, ("BootOrder", Data([3, 0]))], to: store)
+
+        // Without a whole entry number there is nothing to boot, and a trailing byte is ignored
+        for (bootOrder, hasEntry) in [(Data(), false), (Data([3]), false), (Data([3, 0, 1]), true)] {
+            let damaged = addingVariables([installed, ("BootOrder", bootOrder)], to: store)
+            let message = String(bootOrder.count) + " bytes"
+
+            XCTAssertEqual(Array(bootOrder), UTMQemuConfiguration.globalVariables(damaged)["BootOrder"], message)
+            XCTAssertEqual(hasEntry, UTMQemuConfiguration.hasInstalledSystemBootEntry(damaged), message)
+            XCTAssertEqual(hasEntry, UTMQemuConfiguration.addingInstalledSystemBootEntries(from: damaged, to: store) != nil, message)
+            let repaired = try XCTUnwrap(UTMQemuConfiguration.addingInstalledSystemBootEntries(from: source, to: damaged), message)
+            XCTAssertEqual([3, 0], UTMQemuConfiguration.globalVariables(repaired)["BootOrder"], message)
+        }
+    }
+
     func testImportMapsDrivesNetworkAndDisplay() throws {
         let utmPath = try export(makeVM("Devices", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_FEDORA, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
         try Data("iso".utf8).write(to: URL(fileURLWithPath: utmPath + "/Data/install.iso"))
