@@ -9,7 +9,8 @@ hid.
 
 It's built from UTM Guest Tools, with one change that matters: **the virtio GPU driver is the standard
 display-only `viogpudo` of Fedora's virtio-win**, with its VioGpu Resolution Service, instead of UTM's build,
-which crashes and restarts the VM while it's installed. UTM's experimental 3D driver isn't included. The
+which crashes and restarts the VM while it's installed. UTM's experimental 3D driver isn't included, and the
+installer removes it from the VMs that come from UTM: it doesn't start here, and Windows prefers it to `viogpudo`. The
 full list of changes is at the top of `macmulator-tools.nsis`.
 
 MacMulator attaches it to a running Windows VM with **VM → Install MacMulator Tools**.
