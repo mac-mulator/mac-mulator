@@ -280,7 +280,8 @@ final class ParallelsImportExportTest: XCTestCase {
         XCTAssertEqual(6144, vm.memory)
         XCTAssertEqual(QemuConstants.BOOT_UEFI_SECURE, vm.bootMode)
         XCTAssertEqual("00:1c:42:b3:3d:29", vm.macAddress)
-        XCTAssertEqual(Utils.getNetworkForSubType(vm.os, vm.subtype, MacMulatorConstants.QEMU_VM), vm.networkDevice, "the virtio drivers of Parallels are not those of QEMU")
+        XCTAssertEqual(QemuConstants.ARCH_ARM64, vm.architecture)
+        XCTAssertEqual(QemuConstants.NETWORK_VIRTIO_NET_PCI, vm.networkDevice, "the card of ARM guests, also on Intel Macs, where the profile of Windows 11 has another one")
         XCTAssertFalse(vm.drives.contains { $0.name.contains("windows-drivers") }, "an installed Windows needs no drivers disc")
 
         let disk = try XCTUnwrap(vm.drives.first { $0.mediaType == QemuConstants.MEDIATYPE_NVME })
