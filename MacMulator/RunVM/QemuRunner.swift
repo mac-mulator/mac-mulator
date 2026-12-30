@@ -11,6 +11,7 @@ import Virtualization
 class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVersionReporting {
     let shell = Shell()
     let qemuPath: String
+    let qemuSettings: QemuSettings
     let managedVm: VirtualMachine
 
     private var bridgedForwarder: VmnetBridgedForwarder?
@@ -22,6 +23,11 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
 
     private var spiceServerEnabled: Bool {
         QemuUtils.isSpiceSupported(managedVm)
+    }
+
+    /// The Windows VMs created or imported when they could have 3D acceleration may still have it on
+    private var enable3DAcceleration: Bool? {
+        Utils.is3DAccelerationSupported(os: managedVm.os) ? managedVm.enable3DAcceleration : false
     }
 
     private var nativeDisplayDisabled: Bool {
@@ -110,8 +116,9 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         shell.readFromConsole()
     }
 
-    init(virtualMachine: VirtualMachine) {
-        qemuPath = QemuUtils.getQemuPath()
+    init(virtualMachine: VirtualMachine, qemuSettings: QemuSettings = .workspace) {
+        self.qemuSettings = qemuSettings
+        qemuPath = QemuUtils.getQemuPath(qemuSettings)
         managedVm = virtualMachine
     }
 
@@ -136,7 +143,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         }
         let command = getQemuCommand()
         do {
-            try QemuRunner.validateQemuCommand(command: command, globalQemuPath: qemuPath, configuredQemuPath: QemuUtils.getQemuPath(for: managedVm)) {
+            try QemuRunner.validateQemuCommand(command: command, globalQemuPath: qemuPath, configuredQemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings)) {
                 validationResult, error in
                 if validationResult {
                     // Called back once qemu-img exits, so the wait for orphans to exit is off the main thread
@@ -410,7 +417,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
     private func createBuilderForPPC() -> QemuCommandBuilder {
         let networkDevice = getNetworkDevice()
 
-        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withBios(QemuConstants.PC_BIOS)
             .withCpus(managedVm.cpus)
             .withBootArg(computeBootArg(managedVm))
@@ -430,7 +437,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
     private func createBuilderForPPC64() -> QemuCommandBuilder {
         let networkDevice = getNetworkDevice()
 
-        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withCpus(managedVm.cpus)
             .withBootArg(computeBootArg(managedVm))
             .withShowCursor(managedVm.os == QemuConstants.OS_LINUX ? true : false)
@@ -448,7 +455,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
     private func createBuilderForI386() -> QemuCommandBuilder {
         let networkDevice = getNetworkDevice()
 
-        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withBios(QemuConstants.PC_BIOS)
             .withCpus(managedVm.cpus)
             .withBootArg(computeBootArg(managedVm))
@@ -471,7 +478,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         let hvfConfigured = managedVm.hvf != nil ? managedVm.hvf! : Utils.getAccelForSubType(managedVm.os, managedVm.subtype)
         let networkDevice = getNetworkDevice()
         var videoDevice = managedVm.videoDevice != nil ? managedVm.videoDevice! : Utils.getVideoForSubType(managedVm.os, managedVm.subtype)
-        if managedVm.enable3DAcceleration ?? false {
+        if enable3DAcceleration ?? false {
             videoDevice = Utils.convertDeviceToGLVariant(videoDevice)
         }
 
@@ -479,12 +486,12 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
             return createBuilderForMacGuestX86_64(isNative, hvfConfigured, networkDevice)
         }
 
-        var builder = QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        var builder = QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withBios(QemuConstants.PC_BIOS)
             .withCpus(managedVm.cpus)
             .withBootArg(computeBootArg(managedVm))
             .withDisplay(nativeDisplayDisabled ? QemuConstants.DISPLAY_NONE : managedVm.qemuDisplay)
-            .withEnable3D(managedVm.enable3DAcceleration ?? true)
+            .withEnable3D(enable3DAcceleration ?? true)
             .withEnableSpice(spiceServerEnabled, basePath: managedVm.path)
             .withShowCursor(false)
             .withMachine(QemuConstants.MACHINE_TYPE_Q35, [])
@@ -512,7 +519,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
     /// its standard VGA next to it: the UEFI firmware draws in it at 800x600, and Qemu 11 with HVF aborts there
     /// ("do_hv_vm_protect: assertion failed: (!(size & ~page_mask))"). virtio-vga takes the place of that VGA.
     private func createBuilderForMacGuestX86_64(_ isNative: Bool, _ hvfConfigured: Bool, _ networkDevice: String) -> QemuCommandBuilder {
-        QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withBios(QemuConstants.PC_BIOS)
             .withCpu(Utils.getCpuTypeForSubType(managedVm.os, managedVm.subtype, isNative && hvfConfigured))
             .withCpus(managedVm.cpus)
@@ -536,7 +543,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
     }
 
     private func createBuilderForARM() -> QemuCommandBuilder {
-        QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withSerial(QemuConstants.SERIAL_STDIO)
             .withCpus(managedVm.cpus)
             .withBootArg(computeBootArg(managedVm))
@@ -553,18 +560,18 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         let hvfConfigured = managedVm.hvf != nil ? managedVm.hvf! : Utils.getAccelForSubType(managedVm.os, managedVm.subtype)
         let networkDevice = getNetworkDevice()
         var videoDevice = managedVm.videoDevice != nil ? managedVm.videoDevice! : Utils.getVideoForSubType(managedVm.os, managedVm.subtype)
-        if managedVm.enable3DAcceleration ?? false {
+        if enable3DAcceleration ?? false {
             videoDevice = Utils.convertDeviceToGLVariant(videoDevice)
         }
 
-        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        return QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withCpus(managedVm.cpus)
             .withMachine(QemuConstants.MACHINE_TYPE_VIRT_HIGHMEM, [])
             .withCpu(sanitizeCPUTypeForARM64(isNative))
             .withMemory(managedVm.memory)
             .withAccel(isNative && hvfConfigured ? QemuConstants.ACCEL_HVF : nil)
             .withDisplay(nativeDisplayDisabled ? QemuConstants.DISPLAY_NONE : managedVm.qemuDisplay)
-            .withEnable3D(managedVm.enable3DAcceleration ?? false)
+            .withEnable3D(enable3DAcceleration ?? false)
             .withEnableSpice(spiceServerEnabled, basePath: managedVm.path)
             .withShowCursor(managedVm.os == QemuConstants.OS_LINUX ? true : false)
             .withSound(QemuConstants.SOUND_HDA)
@@ -579,7 +586,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
     }
 
     private func createBuilderForM68k() -> QemuCommandBuilder {
-        QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm), architecture: managedVm.architecture)
+        QemuCommandBuilder(qemuPath: QemuUtils.getQemuPath(for: managedVm, qemuSettings), architecture: managedVm.architecture)
             .withCpus(managedVm.cpus)
             .withBootArg(computeBootArg(managedVm))
             .withShowCursor(managedVm.os == QemuConstants.OS_LINUX ? true : false)
@@ -673,7 +680,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
 
         let tpmShell = Shell()
         tpmShell.pidFilePath = QemuUtils.tpmPidFilePath(forVMAt: managedVm.path)
-        tpmShell.runCommand(Utils.shellQuote(Utils.unescape(QemuUtils.getQemuPath(for: managedVm)) + "/" + QemuConstants.SWTPM) + " socket --tpmstate dir=" + Utils.shellQuote(managedVm.path + "/tpm") + " --ctrl type=unixio,path=" + Utils.shellQuote(socketPath) + " --log level=20 --tpm2", managedVm.path, uponCompletion: { _, _ in
+        tpmShell.runCommand(Utils.shellQuote(Utils.unescape(QemuUtils.getQemuPath(for: managedVm, qemuSettings)) + "/" + QemuConstants.SWTPM) + " socket --tpmstate dir=" + Utils.shellQuote(managedVm.path + "/tpm") + " --ctrl type=unixio,path=" + Utils.shellQuote(socketPath) + " --log level=20 --tpm2", managedVm.path, uponCompletion: { _, _ in
             print("swtpm done")
         })
         self.tpmShell = tpmShell

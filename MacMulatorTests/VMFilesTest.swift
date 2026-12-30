@@ -63,6 +63,15 @@ class VMFilesTest: XCTestCase {
         XCTAssertEqual(["disk-0"], VirtualMachine.readFromPlist(vm.path, MacMulatorConstants.INFO_PLIST)?.drives.map(\.name))
     }
 
+    func testARMVariablesHaveNoBootEntries() throws {
+        // With the entries of another VM, the firmware puts the disk after the EFI shell, which starts instead of the guest
+        for template in ["EFI_VARS_ARM.fd", "SECURE_EFI_VARS_ARM.fd"] {
+            let variables = try UTMQemuConfiguration.globalVariables(XCTUnwrap(resource(template)))
+            XCTAssertEqual([], variables.keys.filter { $0 == "BootOrder" || $0.range(of: "^Boot[0-9A-F]{4}$", options: .regularExpression) != nil }, template)
+        }
+        XCTAssertNotNil(try UTMQemuConfiguration.globalVariables(XCTUnwrap(resource("SECURE_EFI_VARS_ARM.fd")))["PK"], "the Secure Boot keys stay")
+    }
+
     func testSecureBootUEFI() throws {
         let vm = makeVM(architecture: QemuConstants.ARCH_ARM64)
 
@@ -145,7 +154,9 @@ class VMFilesTest: XCTestCase {
     }
 
     func testExportToParallels() throws {
+        try XCTSkipUnless(Utils.hostArchitecture() == QemuConstants.HOST_ARM64, "macOS Apple VMs need an Apple silicon Mac")
         let vm = makeVM(os: QemuConstants.OS_MAC, subtype: QemuConstants.SUB_MAC_VENTURA, architecture: QemuConstants.ARCH_ARM64)
+        vm.type = MacMulatorConstants.APPLE_VM
         vm.displayName = "My Ventura"
         let files = [
             VirtualizationFrameworkSupport.AUXILIARY_STORAGE_NAME + "-0": VMImportExportHelper.PARALLELS_AUXILIARY_STORAGE_NAME,
@@ -170,7 +181,9 @@ class VMFilesTest: XCTestCase {
     }
 
     func testExportToParallelsFailsWithoutTheVMFiles() throws {
+        try XCTSkipUnless(Utils.hostArchitecture() == QemuConstants.HOST_ARM64, "macOS Apple VMs need an Apple silicon Mac")
         let vm = makeVM(os: QemuConstants.OS_MAC, subtype: QemuConstants.SUB_MAC_VENTURA, architecture: QemuConstants.ARCH_ARM64)
+        vm.type = MacMulatorConstants.APPLE_VM
 
         XCTAssertThrowsError(try VMImportExportHelper.exportVmToParallels(vm: vm, destinationPath: root.path))
     }

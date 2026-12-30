@@ -25,7 +25,7 @@ final class FakeQemuImg {
         eval "last=\\${$#}"
         case "$1" in
         create) : > "$last" ;;
-        convert) eval "src=\\${$(($# - 1))}"; printf '    (0.00/100%%)\\r    (50.00/100%%)\\r'; cp "$src" "$last"; printf '    (100.00/100%%)\\n' ;;
+        convert) eval "src=\\${$(($# - 1))}"; printf '    (0.00/100%%)\\r    (50.00/100%%)\\r'; if [ -f "$dir/converted" ]; then src="$dir/converted"; fi; cp "$src" "$last"; printf '    (100.00/100%%)\\n' ;;
         info) if [ "$2" = "--output=json" ]; then cat "$dir/info.json"; else cat "$dir/info.txt"; fi ;;
         esac
         exit 0
@@ -51,6 +51,11 @@ final class FakeQemuImg {
 
     func setJSONInfo(_ text: String) throws {
         try text.write(to: folder.appendingPathComponent("info.json"), atomically: true, encoding: .utf8)
+    }
+
+    /// The content of the converted images, instead of a copy of the source
+    func setConvertedImage(_ data: Data) throws {
+        try data.write(to: folder.appendingPathComponent("converted"))
     }
 
     func fail(exitCode: Int32, message: String) throws {

@@ -389,6 +389,156 @@ struct UTMQemuConfiguration: Codable {
         return length > 0 && length <= UInt64(firmware.count) ? Int(length) : nil
     }
 
+    /// Whether the firmware would boot an installed system: the entries it creates by itself for the disks, the shell and
+    /// the setup have no file in their path, while the ones installers write point to a boot loader
+    static func hasInstalledSystemBootEntry(_ firmware: Data) -> Bool {
+        let variables = globalVariables(firmware)
+        return bootEntryNumbers(variables).contains { variables[bootEntryName($0)].map(isInstalledSystemBootOption) ?? false }
+    }
+
+    static func globalVariables(_ firmware: Data) -> [String: [UInt8]] {
+        var variables: [String: [UInt8]] = [:]
+        for variable in variableStoreContent(firmware)?.globalVariables ?? [] where variable.isAdded || variables[variable.name] == nil {
+            variables[variable.name] = variable.data
+        }
+        return variables
+    }
+
+    /// Copies the boot entries of the installed systems from a variable store to another one, of any size, before the entries
+    /// that it already has. Nil when there is nothing to copy, or no room for it
+    static func addingInstalledSystemBootEntries(from source: Data, to firmware: Data) -> Data? {
+        let sourceVariables = globalVariables(source)
+        let entries = bootEntryNumbers(sourceVariables).compactMap { number -> (number: Int, option: [UInt8])? in
+            // The entries with the path of a device of the virtual hardware do not work on another one
+            guard let option = sourceVariables[bootEntryName(number)], isInstalledSystemBootOption(option), isBootOptionOfPartition(option) else { return nil }
+            return (number, option)
+        }
+        guard !entries.isEmpty, let content = variableStoreContent(firmware) else { return nil }
+
+        let numbers = entries.map(\.number)
+        let order = numbers + bootEntryNumbers(globalVariables(firmware)).filter { !numbers.contains($0) }
+        let bootOrder = order.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        let variables = entries.map { (name: bootEntryName($0.number), data: $0.option) } + [(name: "BootOrder", data: bootOrder)]
+
+        var result = firmware
+        let names = Set(variables.map(\.name))
+        for variable in content.globalVariables where names.contains(variable.name) {
+            result[result.startIndex + variable.offset + 2] &= VARIABLE_DELETED
+        }
+        var offset = content.freeOffset
+        for (name, data) in variables {
+            let variable = encodedGlobalVariable(name: name, data: data)
+            guard offset + variable.count <= content.end else { return nil }
+            result.replaceSubrange(result.startIndex + offset ..< result.startIndex + offset + variable.count, with: variable)
+            offset = (offset + variable.count + 3) & ~3
+        }
+        return result
+    }
+
+    private static func bootEntryName(_ number: Int) -> String {
+        String(format: "Boot%04X", number)
+    }
+
+    private static func bootEntryNumbers(_ variables: [String: [UInt8]]) -> [Int] {
+        guard let bootOrder = variables["BootOrder"] else { return [] }
+        return stride(from: 0, to: bootOrder.count - 1, by: 2).map { Int(bootOrder[$0]) | Int(bootOrder[$0 + 1]) << 8 }
+    }
+
+    private static func encodedGlobalVariable(name: String, data: [UInt8]) -> Data {
+        let encodedName = (name + "\0").utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] }
+        let length: (Int) -> [UInt8] = { value in (0 ..< 4).map { UInt8(value >> (8 * $0) & 0xFF) } }
+        // Kept after a restart, and available both before and after the guest starts
+        let attributes = length(7)
+        // The monotonic count, the time stamp and the index of the public key are only used by the authenticated variables
+        let authentication = [UInt8](repeating: 0, count: 28)
+        let header = [0xAA, 0x55, UInt8(VARIABLE_ADDED), 0] + attributes + authentication
+        return Data(header + length(encodedName.count) + length(data.count) + GLOBAL_VARIABLE_GUID + encodedName + data)
+    }
+
+    private struct VariableStoreContent {
+        var globalVariables: [(name: String, data: [UInt8], isAdded: Bool, offset: Int)] = []
+        var freeOffset: Int
+        var end: Int
+    }
+
+    private static let VARIABLE_ADDED = 0x3F
+    private static let VARIABLE_DELETED: UInt8 = 0xFD
+    private static let GLOBAL_VARIABLE_GUID: [UInt8] = [0x61, 0xDF, 0xE4, 0x8B, 0xCA, 0x93, 0xD2, 0x11, 0xAA, 0x0D, 0x00, 0xE0, 0x98, 0x03, 0x2B, 0x8C]
+
+    private static func variableStoreContent(_ firmware: Data) -> VariableStoreContent? {
+        guard let volumeLength = variableStoreLength(firmware) else { return nil }
+        let store = [UInt8](firmware.prefix(volumeLength))
+        let integer: (Int, Int) -> Int = { offset, size in
+            (0 ..< size).reduce(0) { $0 | Int(store[offset + $1]) << (8 * $1) }
+        }
+        // gEfiAuthenticatedVariableGuid: the variable format of the firmware of UTM, Parallels and MacMulator
+        let storeSignature: [UInt8] = [0x78, 0x2C, 0xF3, 0xAA, 0x7B, 0x94, 0x9A, 0x43, 0xA1, 0x80, 0x2E, 0x14, 0x4E, 0xC3, 0x77, 0x92]
+        let storeHeaderLength = 28
+        let variableHeaderLength = 60
+        let stateBeingReplaced = 0x3E
+
+        guard store.count >= 0x32 else { return nil }
+        let storeOffset = integer(0x30, 2)
+        guard storeOffset + storeHeaderLength <= store.count, Array(store[storeOffset ..< storeOffset + 16]) == storeSignature else { return nil }
+        let end = min(storeOffset + integer(storeOffset + 16, 4), store.count)
+
+        var content = VariableStoreContent(freeOffset: storeOffset + storeHeaderLength, end: end)
+        var offset = content.freeOffset
+        while offset + variableHeaderLength <= end, integer(offset, 2) == 0x55AA {
+            let state = integer(offset + 2, 1)
+            let nameOffset = offset + variableHeaderLength
+            let dataOffset = nameOffset + integer(offset + 36, 4)
+            let dataEnd = dataOffset + integer(offset + 40, 4)
+            // Nothing can be added after a damaged variable
+            guard dataEnd <= end else {
+                content.freeOffset = end
+                return content
+            }
+            if state == VARIABLE_ADDED || state == stateBeingReplaced, Array(store[offset + 44 ..< nameOffset]) == GLOBAL_VARIABLE_GUID {
+                let name = String(decoding: stride(from: nameOffset, to: dataOffset - 1, by: 2).map { UInt16(integer($0, 2)) }.prefix { $0 != 0 }, as: UTF16.self)
+                content.globalVariables.append((name, Array(store[dataOffset ..< dataEnd]), state == VARIABLE_ADDED, offset))
+            }
+            offset = (dataEnd + 3) & ~3
+        }
+        content.freeOffset = offset
+        return content
+    }
+
+    private static func isInstalledSystemBootOption(_ option: [UInt8]) -> Bool {
+        let activeAttribute: UInt8 = 1
+        let mediaType: UInt8 = 4
+        let filePathSubtype: UInt8 = 4
+        // Attributes, length of the device path, description and device path
+        guard option.count >= 6, option[0] & activeAttribute != 0 else { return false }
+        var offset = devicePathOffset(option)
+        let end = min(offset + (Int(option[4]) | Int(option[5]) << 8), option.count)
+        while offset + 4 <= end {
+            if option[offset] == mediaType, option[offset + 1] == filePathSubtype {
+                return true
+            }
+            let length = Int(option[offset + 2]) | Int(option[offset + 3]) << 8
+            guard length >= 4 else { return false }
+            offset += length
+        }
+        return false
+    }
+
+    private static func isBootOptionOfPartition(_ option: [UInt8]) -> Bool {
+        let mediaType: UInt8 = 4
+        let hardDriveSubtype: UInt8 = 1
+        let offset = devicePathOffset(option)
+        return offset + 1 < option.count && option[offset] == mediaType && option[offset + 1] == hardDriveSubtype
+    }
+
+    private static func devicePathOffset(_ option: [UInt8]) -> Int {
+        // The description comes after the attributes and the length of the device path, and ends with a null character
+        var offset = 6
+        while offset + 1 < option.count, option[offset] != 0 || option[offset + 1] != 0 {
+            offset += 2
+        }
+        return offset + 2
+    }
+
     static func qcow2VirtualSize(_ path: String) -> Int64? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
@@ -396,6 +546,18 @@ struct UTMQemuConfiguration: Codable {
             return nil
         }
         return header.subdata(in: 24 ..< 32).withUnsafeBytes { Int64(bigEndian: $0.loadUnaligned(as: Int64.self)) }
+    }
+
+    /// Whether QEMU would open other files together with a qcow2 image: the backing file, or the external data file, that its
+    /// header names. They can be any file of the user, and even the ones of the bundle would not follow the image into the VM
+    static func qcow2UsesOtherFiles(_ path: String) -> Bool {
+        guard qcow2VirtualSize(path) != nil, let handle = FileHandle(forReadingAtPath: path) else { return false }
+        defer { try? handle.close() }
+        guard let header = try? handle.read(upToCount: 80) else { return false }
+        let hasBackingFile = header[8 ..< 16].contains { $0 != 0 }
+        // The incompatible features, big endian, only exist since version 3: bit 2 is the external data file
+        let hasDataFile = header[7] >= 3 && header.count == 80 && header[79] & 4 != 0
+        return hasBackingFile || hasDataFile
     }
 
     static func macGuestArguments(subtype: String, hvf: Bool) -> [String] {
@@ -552,7 +714,7 @@ extension UTMQemuConfiguration {
                 // Never paravirtualized graphics: they draw through the main dispatch queue, which UTM blocks by running the
                 // main loop of Qemu in the main thread, so the screen would stay at "Guest has not initialized the display"
                 videoDevice = QemuConstants.VGA_VIRTIO
-            } else if vm.enable3DAcceleration == true {
+            } else if vm.enable3DAcceleration == true, Utils.is3DAccelerationSupported(os: vm.os) {
                 videoDevice = Utils.convertDeviceToGLVariant(videoDevice)
             }
             displays.append(Display(hardware: videoDevice, isDynamicResolution: true, upscalingFilter: "Linear", downscalingFilter: "Linear", isNativeResolution: false))

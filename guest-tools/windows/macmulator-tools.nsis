@@ -11,8 +11,9 @@
 #   - the virtio GPU driver is the standard display-only viogpudo of Fedora's
 #     virtio-win, with its VioGpu Resolution Service (vgpusrv) for automatic
 #     resolution: UTM's build crashes and restarts the VM while installing.
+#     Its viogpuap.exe is built from source with fixes, see viogpuap/README.md.
 #     The experimental 3D driver (viogpu3d) and the Graphics Acceleration
-#     page are gone
+#     page are gone, and the 3D driver is removed when UTM's tools installed it
 #   - the firmware display fallback is never changed, by install or uninstall
 #   - services are managed with sc.exe instead of the SimpleSC plugin
 #   - the oVirt variant and the duplicate guest agent install, pointing to
@@ -265,6 +266,9 @@ Section "install"
     Push "PCI\VEN_1AF4&DEV_1050&SUBSYS_11001AF4&REV_01"
     Call InstallDriver
 
+    # After viogpudo, which takes the display over as soon as the 3D driver is gone
+    Call RemoveUTM3DDriver
+
     Call InstallVioGpuResolutionService
   ${EndIf}
 
@@ -457,6 +461,9 @@ Function ${un}StopServices
 
   push "vgpusrv"
   Call ${un}StopService
+  # Its helpers in the user sessions can outlive it, and an open program cannot be replaced
+  nsExec::ExecToLog 'taskkill.exe /F /IM viogpuap.exe'
+  pop $0
 
   push "MacMulatorSensors"
   Call ${un}StopService
@@ -685,6 +692,34 @@ Function un.UninstallGuestAgent
   ExecWait '"msiexec.exe" /qn /x "$0"'
 FunctionEnd
 
+# The 3D driver of UTM Guest Tools (viogpu3d) needs a video card that only UTM sets up: here it fails to start (code 43),
+# and the resolution does not follow the window. Windows prefers it to viogpudo, as it is newer, so it has to go
+Function RemoveUTM3DDriver
+  # pnputil only exists as a 64 bit program on 64 bit Windows, and this installer is a 32 bit one
+  ${If} ${RunningX64}
+  ${OrIf} ${IsNativeARM64}
+    StrCpy $3 "$WINDIR\Sysnative\pnputil.exe"
+  ${Else}
+    StrCpy $3 "$SYSDIR\pnputil.exe"
+  ${EndIf}
+
+  # Windows renames the .inf of the packages it installs to oem<n>.inf, the name pnputil wants: the catalog tells which
+  # one it is. The output of pnputil would too, but it is translated
+  FindFirst $0 $1 "$WINDIR\INF\oem*.inf"
+  ${DoWhile} $1 != ""
+    ReadINIStr $2 "$WINDIR\INF\$1" "Version" "CatalogFile"
+    ${If} $2 == "viogpu3d.cat"
+      DetailPrint "Removing the 3D driver of UTM ($1)"
+      nsExec::ExecToLog '"$3" /delete-driver $1 /uninstall'
+      Pop $4
+      DetailPrint "pnputil returned $4"
+      SetRebootFlag true
+    ${EndIf}
+    FindNext $0 $1
+  ${Loop}
+  FindClose $0
+FunctionEnd
+
 Function InstallVioGpuResolutionService
   Push "viogpudo"
   Call GetDriverSubdir
@@ -694,6 +729,17 @@ Function InstallVioGpuResolutionService
   # vgpusrv registers itself, and runs viogpuap.exe in each user session to apply the resolution set by the host
   nsExec::ExecToLog 'sc.exe query "vgpusrv"'
   Pop $1
+  ${if} $1 == 0
+    # UTM Guest Tools register their own, which goes away with their driver
+    ReadRegStr $2 HKLM "SYSTEM\CurrentControlSet\Services\vgpusrv" "ImagePath"
+    ${if} $2 != '"$0"'
+    ${andif} $2 != "$0"
+      DetailPrint "Replacing VioGpu Resolution Service ($2)"
+      nsExec::ExecToLog 'sc.exe delete "vgpusrv"'
+      Pop $1
+      StrCpy $1 1
+    ${endif}
+  ${endif}
   ${if} $1 != 0
     DetailPrint "Installing VioGpu Resolution Service"
     nsExec::ExecToLog '"$0" -i'

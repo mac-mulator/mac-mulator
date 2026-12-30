@@ -362,6 +362,17 @@ class QemuCommandBuilderTest: XCTestCase {
         XCTAssertEqual(["unix=on,addr=" + QemuUtils.spiceSocketPath(forVMAt: "/VMs/Linux.qvm") + ",disable-ticketing=on,gl=on"], try values(of: "-spice", in: arguments(of: builder)))
     }
 
+    func testSpicePointerGoesToTheUSBTabletWhenThereIsOne() throws {
+        let builder = QemuCommandBuilder(qemuPath: qemuPath, architecture: QemuConstants.ARCH_ARM64)
+            .withEnableSpice(true, basePath: "/VMs/Windows.qvm")
+            .withDevice(QemuConstants.USB_TABLET)
+
+        let arguments = try arguments(of: builder)
+
+        XCTAssertEqual(["unix=on,addr=" + QemuUtils.spiceSocketPath(forVMAt: "/VMs/Windows.qvm") + ",disable-ticketing=on,agent-mouse=off"], values(of: "-spice", in: arguments))
+        XCTAssertTrue(values(of: "-chardev", in: arguments).contains("spicevmc,id=spicechannel0,name=vdagent"), "clipboard and resizing still need the agent")
+    }
+
     func testSpiceIsSkippedWhenDisabledOrWithoutPath() throws {
         let disabled = QemuCommandBuilder(qemuPath: qemuPath, architecture: QemuConstants.ARCH_X64)
             .withEnableSpice(false, basePath: "/VMs/Linux.qvm")

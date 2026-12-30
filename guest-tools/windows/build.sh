@@ -140,6 +140,23 @@ TOOLS_RC="$(resources tools "MacMulator Tools")"
 
 export ZIG_GLOBAL_CACHE_DIR="$BUILD/zig-cache" ZIG_LOCAL_CACHE_DIR="$BUILD/zig-cache"
 SENSORS="$HERE/sensors"
+# viogpuap.exe, which vgpusrv runs in each user session, is built from source with fixes: virtio-win's ignores the size of
+# the window when Windows lists another display adapter first. See viogpuap/README.md
+VIOGPUAP="$HERE/viogpuap"
+for arch target in x86 x86-windows-gnu amd64 x86_64-windows-gnu ARM64 aarch64-windows-gnu; do
+    echo "Building viogpuap for $arch"
+    zig c++ -target "$target" -std=c++17 -O2 -s -municode -Wno-date-time -DUNICODE -D_UNICODE -include "$VIOGPUAP/compat.h" \
+        -I"$VIOGPUAP" -o "$BUILD/viogpuap-$arch.exe" "$VIOGPUAP"/*.cpp -luser32 -lgdi32
+    # The installer uses these only in Windows 10 and later, which have the Universal C Runtime
+    for windows in w10 w11 2k16 2k19 2k22 2k25; do
+        out="$STAGE/drivers/virtio/viogpudo/$windows/$arch"
+        if [[ -f "$out/viogpuap.exe" ]]; then
+            # -f: the files of the virtio-win disc are read-only. The installer leaves out their .pdb
+            cp -f "$BUILD/viogpuap-$arch.exe" "$out/viogpuap.exe"
+        fi
+    done
+done
+
 for arch target in x86 x86-windows-gnu x64 x86_64-windows-gnu arm64 aarch64-windows-gnu; do
     echo "Building the sensors for $arch"
     out="$STAGE/bin/sensors_$arch"

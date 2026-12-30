@@ -132,6 +132,110 @@ final class UTMQemuImportExportTest: XCTestCase {
         XCTAssertEqual(firmware.count, imported.count)
     }
 
+    func testImportConvertsTheQcow2VariablesOfUTM5() throws {
+        let intel = try makeVM("Intel", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let firmware = try makeX64Firmware(intel, name: "efi-secure-0.fd", template: "SECURE_EFI_x64.fd")
+        let arm = try makeVM("ARM", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let armVariables = try makeARMVariables(arm, name: "efi-secure-vars-0.fd", template: "SECURE_EFI_VARS_ARM.fd")
+        let qemuImg = try FakeQemuImg(in: root)
+
+        for (original, variables, name, expected) in [(intel, firmware.prefix(0x84000), "efi-secure-0.fd", firmware), (arm, armVariables, "efi-secure-vars-0.fd", armVariables)] {
+            let utmPath = try export(original)
+            let variablesPath = utmPath + "/Data/efi_vars.fd"
+            try makeQcow2Image(variablesPath, virtualSize: Int64(variables.count))
+            try qemuImg.setConvertedImage(Data(variables))
+
+            let vm = try importVM(utmPath, qemuPath: qemuImg.path)
+
+            XCTAssertEqual(expected, FileManager.default.contents(atPath: vm.path + "/" + name), original.architecture)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/utm-efi-variables.fd"))
+            XCTAssertTrue(try XCTUnwrap(qemuImg.invocations.last).contains { $0.hasSuffix(variablesPath) }, "the real path of the image is converted")
+        }
+    }
+
+    func testImportFailsWhenTheQcow2VariablesCannotBeConverted() throws {
+        let original = try makeVM("Broken", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let utmPath = try export(original)
+        try makeQcow2Image(utmPath + "/Data/efi_vars.fd", virtualSize: 0x84000)
+        let qemuImg = try FakeQemuImg(in: root)
+        try qemuImg.fail(exitCode: 1, message: "broken image")
+
+        XCTAssertThrowsError(try importVM(utmPath, qemuPath: qemuImg.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/Broken." + MacMulatorConstants.VM_EXTENSION).path))
+    }
+
+    func testWindowsVMsWithATPMAreImportedAsWindows11() throws {
+        let original = try makeVM("Icon", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let permanentState = Data("tpm state".utf8)
+        try FileManager.default.createDirectory(atPath: original.path + "/tpm", withIntermediateDirectories: true)
+        try permanentState.write(to: URL(fileURLWithPath: original.path + "/tpm/tpm2-00.permall"))
+        let utmPath = try export(original)
+        try editConfiguration(utmPath) { $0.information.icon = "windows" }
+
+        let windows11 = try importVM(utmPath)
+        XCTAssertEqual(QemuConstants.SUB_WINDOWS_11, windows11.subtype)
+        XCTAssertEqual(permanentState, FileManager.default.contents(atPath: windows11.path + "/tpm/tpm2-00.permall"))
+        try FileManager.default.removeItem(atPath: windows11.path)
+
+        try editConfiguration(utmPath) { $0.qemu.hasTPMDevice = false }
+        XCTAssertEqual(QemuConstants.SUB_WINDOWS_10, try importVM(utmPath).subtype)
+    }
+
+    func testImportWithoutAnInstalledSystemEntryUsesTheDefaultVariables() throws {
+        for (architecture, template, name) in [(QemuConstants.ARCH_ARM64, "EFI_VARS_ARM.fd", "efi-vars-0.fd"), (QemuConstants.ARCH_X64, "EFI_x64.fd", "efi-0.fd")] {
+            let original = try makeVM("Cloud image " + architecture, os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: architecture, bootMode: QemuConstants.BOOT_UEFI)
+            let defaults = try readFirmware(template)
+            // The entries UTM leaves: its disk first, then the setup and the shell, which are files of the firmware
+            let firmware = addingVariables([
+                ("Boot0000", bootOption("UiApp", path: EfiPaths.firmwareFilePath)),
+                ("Boot0002", bootOption("EFI Internal Shell", path: EfiPaths.firmwareFilePath)),
+                ("Boot0004", bootOption("UEFI Misc Device 2", path: EfiPaths.pciDiskPath)),
+                ("BootOrder", Data([4, 0, 0, 0, 2, 0])),
+            ], to: defaults)
+            try firmware.write(to: URL(fileURLWithPath: original.path + "/" + name))
+
+            let vm = try importVM(export(original))
+
+            XCTAssertEqual(defaults, FileManager.default.contents(atPath: vm.path + "/" + name), architecture)
+        }
+    }
+
+    func testInstalledSystemBootEntry() throws {
+        let store = try readFirmware("EFI_VARS_ARM.fd").prefix(0xC0000)
+        let installed = bootOption("debian", path: EfiPaths.bootLoaderPath)
+        let order = ("BootOrder", Data([3, 0]))
+        let hasEntry: ([(String, Data)]) -> Bool = { UTMQemuConfiguration.hasInstalledSystemBootEntry(self.addingVariables($0, to: Data(store))) }
+
+        XCTAssertTrue(hasEntry([("Boot0003", installed), order]))
+        XCTAssertFalse(hasEntry([]))
+        XCTAssertFalse(hasEntry([("Boot0003", installed)]), "the firmware ignores the entries out of the boot order")
+        XCTAssertFalse(hasEntry([("Boot0003", bootOption("debian", path: EfiPaths.bootLoaderPath, isActive: false)), order]))
+        XCTAssertFalse(hasEntry([("Boot0003", bootOption("UEFI Misc Device", path: EfiPaths.pciDiskPath)), order]))
+        XCTAssertFalse(UTMQemuConfiguration.hasInstalledSystemBootEntry(addingVariables([("Boot0003", installed), order], to: Data(store), state: 0x3C)), "deleted variables")
+        XCTAssertFalse(UTMQemuConfiguration.hasInstalledSystemBootEntry(Data()))
+        XCTAssertFalse(UTMQemuConfiguration.hasInstalledSystemBootEntry(Data(count: 0x1000)))
+        // A damaged store must not crash the import
+        XCTAssertFalse(UTMQemuConfiguration.hasInstalledSystemBootEntry(addingVariables([("Boot0003", Data([1, 0, 0, 0, 0xFF, 0xFF])), order], to: Data(store))))
+    }
+
+    func testDamagedBootOrder() throws {
+        let store = try Data(readFirmware("EFI_VARS_ARM.fd").prefix(0xC0000))
+        let installed = ("Boot0003", bootOption("debian", path: EfiPaths.bootLoaderPath))
+        let source = addingVariables([installed, ("BootOrder", Data([3, 0]))], to: store)
+
+        // Without a whole entry number there is nothing to boot, and a trailing byte is ignored
+        for (bootOrder, hasEntry) in [(Data(), false), (Data([3]), false), (Data([3, 0, 1]), true)] {
+            let damaged = addingVariables([installed, ("BootOrder", bootOrder)], to: store)
+            let message = String(bootOrder.count) + " bytes"
+
+            XCTAssertEqual(Array(bootOrder), UTMQemuConfiguration.globalVariables(damaged)["BootOrder"], message)
+            XCTAssertEqual(hasEntry, UTMQemuConfiguration.hasInstalledSystemBootEntry(damaged), message)
+            XCTAssertEqual(hasEntry, UTMQemuConfiguration.addingInstalledSystemBootEntries(from: damaged, to: store) != nil, message)
+            let repaired = try XCTUnwrap(UTMQemuConfiguration.addingInstalledSystemBootEntries(from: source, to: damaged), message)
+            XCTAssertEqual([3, 0], UTMQemuConfiguration.globalVariables(repaired)["BootOrder"], message)
+        }
+    }
+
     func testImportMapsDrivesNetworkAndDisplay() throws {
         let utmPath = try export(makeVM("Devices", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_FEDORA, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
         try Data("iso".utf8).write(to: URL(fileURLWithPath: utmPath + "/Data/install.iso"))
@@ -245,6 +349,69 @@ final class UTMQemuImportExportTest: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/Broken." + MacMulatorConstants.VM_EXTENSION).path))
     }
 
+    func testImagesOutsideTheBundleAreNotImported() throws {
+        let secret = try makeSecret()
+        for (index, imageName) in ["../../../secret.txt", secret].enumerated() {
+            for imageType in ["Disk", "CD"] {
+                let utmPath = try export(makeVM("Image " + imageType + String(index), os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
+                try editConfiguration(utmPath) { configuration in
+                    configuration.drives = [.init(imageName: imageName, imageType: imageType, interface: "IDE", interfaceVersion: 1, identifier: UUID().uuidString, isReadOnly: false)]
+                }
+                assertFileOutside(utmPath)
+            }
+        }
+
+        let linked = try export(makeVM("Linked", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
+        let imageName = try XCTUnwrap(readConfiguration(linked).drives?.first?.imageName)
+        try replaceWithLink(linked + "/Data/" + imageName, to: secret)
+        assertFileOutside(linked)
+    }
+
+    func testVariablesAndTPMStateOutsideTheBundleAreNotImported() throws {
+        let secret = try makeSecret()
+        for name in ["efi_vars.fd", "tpmdata"] {
+            let original = try makeVM("Linked " + name, os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+            _ = try makeARMVariables(original, name: "efi-secure-vars-0.fd", template: "SECURE_EFI_VARS_ARM.fd")
+            let utmPath = try export(original)
+            try replaceWithLink(utmPath + "/Data/" + name, to: secret)
+
+            assertFileOutside(utmPath)
+        }
+    }
+
+    func testImagesThatUseOtherFilesAreNotImported() throws {
+        let secret = try makeSecret()
+        for (index, imageType) in ["Disk", "CD"].enumerated() {
+            for hasDataFile in [false, true] {
+                let utmPath = try export(makeVM("Backed " + String(index) + String(hasDataFile), os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS))
+                try makeLinkedQcow2Image(utmPath + "/Data/linked.img", to: secret, asDataFile: hasDataFile)
+                try editConfiguration(utmPath) { configuration in
+                    configuration.drives = [.init(imageName: "linked.img", imageType: imageType, interface: "IDE", interfaceVersion: 1, identifier: UUID().uuidString, isReadOnly: false)]
+                }
+                assertImageLinked(utmPath)
+            }
+        }
+    }
+
+    func testVariablesThatUseOtherFilesAreNotConverted() throws {
+        let original = try makeVM("Backed Variables", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        let utmPath = try export(original)
+        try makeLinkedQcow2Image(utmPath + "/Data/efi_vars.fd", to: makeSecret())
+        let qemuImg = try FakeQemuImg(in: root)
+
+        assertImageLinked(utmPath, qemuPath: qemuImg.path)
+        XCTAssertEqual([], qemuImg.invocations.filter { $0.first == "convert" }, "nothing is read")
+    }
+
+    func testMissingVariablesAreNotAnError() throws {
+        let original = try makeVM("No Variables", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI)
+        _ = try makeARMVariables(original)
+        let utmPath = try export(original)
+        try FileManager.default.removeItem(atPath: utmPath + "/Data/efi_vars.fd")
+
+        XCTAssertEqual(QemuConstants.BOOT_UEFI, try importVM(utmPath).bootMode)
+    }
+
     func testQemuVMsCanBeExported() throws {
         let vm = try makeVM("Exportable", os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64, bootMode: QemuConstants.BOOT_BIOS)
         XCTAssertTrue(Utils.isUTMExportSupported(vm))
@@ -255,6 +422,16 @@ final class UTMQemuImportExportTest: XCTestCase {
         vm.architecture = QemuConstants.ARCH_X64
         vm.drives.first?.backingPath = root.appendingPathComponent("template.qvd").path
         XCTAssertFalse(Utils.isUTMExportSupported(vm))
+    }
+
+    func testWindowsExportHasNo3DAcceleration() throws {
+        let vm = try makeVM("Windows 3D", os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64, bootMode: QemuConstants.BOOT_UEFI_SECURE)
+        vm.videoDevice = QemuConstants.VGA_VIRTIO_GPU
+        vm.enable3DAcceleration = true
+
+        let configuration = try readConfiguration(export(vm))
+
+        XCTAssertFalse(try XCTUnwrap(configuration.displays?.first).hardware.contains("gl"))
     }
 
     func testIntelMacExportBringsOpenCoreAndTheMacArguments() throws {
@@ -407,18 +584,64 @@ final class UTMQemuImportExportTest: XCTestCase {
     }
 
     private func makeX64Firmware(_ vm: VirtualMachine, name: String, template: String) throws -> Data {
-        var firmware = try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(Bundle.main.path(forResource: template, ofType: nil))))
-        // A boot entry the guest would have written in the variable store
-        firmware[0x1000] = 0x42
+        // The boot entry the installer of the guest would have written in the variable store
+        let firmware = try addingVariables([("Boot0003", bootOption("debian", path: EfiPaths.bootLoaderPath)), ("BootOrder", Data([3, 0]))], to: readFirmware(template))
         try firmware.write(to: URL(fileURLWithPath: vm.path + "/" + name))
         return firmware
     }
 
     private func makeARMVariables(_ vm: VirtualMachine, name: String = "efi-vars-0.fd", template: String = "EFI_VARS_ARM.fd") throws -> Data {
-        var variables = try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(Bundle.main.path(forResource: template, ofType: nil))))
-        variables[0x1000] = 0x42
+        // The boot entry the installer of the guest would have written in the variable store
+        let variables = try addingVariables([("Boot0003", bootOption("debian", path: EfiPaths.bootLoaderPath)), ("BootOrder", Data([3, 0]))], to: readFirmware(template))
         try variables.write(to: URL(fileURLWithPath: vm.path + "/" + name))
         return variables
+    }
+
+    private func makeLinkedQcow2Image(_ path: String, to file: String, asDataFile: Bool = false) throws {
+        var image = Data(count: 104)
+        image.replaceSubrange(0 ..< 8, with: [0x51, 0x46, 0x49, 0xFB, 0, 0, 0, 3])
+        if asDataFile {
+            image[79] = 4
+        } else {
+            image[15] = 104
+            image[18] = UInt8(file.utf8.count >> 8)
+            image[19] = UInt8(file.utf8.count & 0xFF)
+        }
+        // 1 GB, big endian
+        image[28] = 0x40
+        image.append(Data(file.utf8))
+        try image.write(to: URL(fileURLWithPath: path))
+    }
+
+    private func assertImageLinked(_ utmPath: String, qemuPath: String = QemuUtils.getQemuPath(), line: UInt = #line) {
+        XCTAssertThrowsError(try importVM(utmPath, qemuPath: qemuPath), utmPath, line: line) { error in
+            guard case VMImportExportError.utmImageLinked = error else {
+                return XCTFail("\(error)", line: line)
+            }
+        }
+        let name = ((utmPath as NSString).lastPathComponent as NSString).deletingPathExtension
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/" + name + "." + MacMulatorConstants.VM_EXTENSION).path), line: line)
+    }
+
+    private func makeSecret() throws -> String {
+        let secret = root.appendingPathComponent("secret.txt")
+        try Data("secret".utf8).write(to: secret)
+        return secret.path
+    }
+
+    private func replaceWithLink(_ path: String, to destination: String) throws {
+        try? FileManager.default.removeItem(atPath: path)
+        try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: destination)
+    }
+
+    private func assertFileOutside(_ utmPath: String, line: UInt = #line) {
+        XCTAssertThrowsError(try importVM(utmPath), utmPath, line: line) { error in
+            guard case VMImportExportError.fileOutsidePackage = error else {
+                return XCTFail("\(error)", line: line)
+            }
+        }
+        let name = ((utmPath as NSString).lastPathComponent as NSString).deletingPathExtension
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Imported/" + name + "." + MacMulatorConstants.VM_EXTENSION).path), line: line)
     }
 
     private func export(_ vm: VirtualMachine) throws -> String {
@@ -428,8 +651,8 @@ final class UTMQemuImportExportTest: XCTestCase {
         return folder.path + "/" + vm.displayName + "." + VMImportExportHelper.UTM_EXTENSION
     }
 
-    private func importVM(_ utmPath: String) throws -> VirtualMachine {
-        try VMImportExportHelper.importVmFromUTM(sourcePath: utmPath, into: root.appendingPathComponent("Imported").path)
+    private func importVM(_ utmPath: String, qemuPath: String = QemuUtils.getQemuPath()) throws -> VirtualMachine {
+        try VMImportExportHelper.importVmFromUTM(sourcePath: utmPath, into: root.appendingPathComponent("Imported").path, qemuPath: qemuPath)
     }
 
     private func readConfiguration(_ utmPath: String) throws -> UTMQemuConfiguration {

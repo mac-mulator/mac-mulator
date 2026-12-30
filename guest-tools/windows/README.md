@@ -9,7 +9,8 @@ hid.
 
 It's built from UTM Guest Tools, with one change that matters: **the virtio GPU driver is the standard
 display-only `viogpudo` of Fedora's virtio-win**, with its VioGpu Resolution Service, instead of UTM's build,
-which crashes and restarts the VM while it's installed. UTM's experimental 3D driver isn't included. The
+which crashes and restarts the VM while it's installed. UTM's experimental 3D driver isn't included, and the
+installer removes it from the VMs that come from UTM: it doesn't start here, and Windows prefers it to `viogpudo`. The
 full list of changes is at the top of `macmulator-tools.nsis`.
 
 MacMulator attaches it to a running Windows VM with **VM → Install MacMulator Tools**.
@@ -46,11 +47,12 @@ and copies it into the app. The first build downloads the inputs, about 1 GB, ca
 
 The script and the NSIS helpers are in this folder. The binaries are not: they're taken, unchanged, from
 UTM Guest Tools 0.1.271 (`utm-guest-tools-0.1.271.iso`, release `v10.0.2-utm` of utmapp/qemu), except the
-virtio GPU driver, from Fedora's virtio-win 0.1.302 (`virtio-win-0.1.302.iso`):
+virtio GPU driver, from Fedora's virtio-win 0.1.302 (`virtio-win-0.1.302.iso`), and what is built from source:
 
 | Component | License |
 |---|---|
 | virtio-win drivers, including viogpudo | see `virtio-win_license.txt` |
+| `viogpuap.exe` of viogpudo (`viogpuap/`, built from source, with fixes) | BSD-3-Clause, see `viogpuap/LICENSE` |
 | SPICE vdagent | GPL-3.0-or-later |
 | SPICE WebDAV daemon (spice-webdavd) | GPL-2.0-or-later |
 | QEMU guest agent | GPL-2.0-only |
