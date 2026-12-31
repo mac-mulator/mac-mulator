@@ -155,7 +155,7 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for how to bui
 
 Requirements:
 
-- A Mac with Xcode 27 (the CI uses Xcode 27.2)
+- A Mac with Xcode 27 (the CI uses Xcode 27.2). On Intel Macs Xcode 26 works too (the CI uses Xcode 26.6)
 - [Homebrew](https://brew.sh) and the tools used to build MacMulator Tools: `brew install makensis sevenzip zig meson ninja pkgconf`
 - [pre-commit](https://pre-commit.com), to run the same lint checks as the CI: `brew install pre-commit`, then `pre-commit install` in the repository
 
