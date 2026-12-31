@@ -40,6 +40,7 @@ class QemuCommandBuilder {
     var efiVars: String?
     var globalClause: String?
     var drives: [String] = []
+    private var diskDevices: [String] = []
     var cloudInitVolume: String?
     var network: String?
     var spice: String?
@@ -179,9 +180,21 @@ class QemuCommandBuilder {
         return self
     }
 
+    /// On ARM64 the UEFI firmware gets the boot order from Qemu. If only the USB drives had a place in it, the firmware would
+    /// put them first and delete the boot entry of the installed system. With the disks in it, the firmware also finds a disk
+    /// again when its PCI slot changes. On x86_64 the BIOS uses the order too, so it is left to the firmware.
+    private var isBootOrderSet: Bool {
+        architecture == QemuConstants.ARCH_ARM64
+    }
+
+    private func usbBootIndex(_ index: Int) -> String {
+        // The boot drive has index 0: it is the install media of a new VM
+        isBootOrderSet && index == 0 ? ",bootindex=0" : ""
+    }
+
     func withDrive(file: String, format: String, index: Int, media: String) -> QemuCommandBuilder {
         if media == QemuConstants.MEDIATYPE_USB_CDROM {
-            var driveString = FORMATTER + "-device usb-storage,id=" + QemuUtils.usbImageDeviceId(file) + ",drive=drive" + String(index) + ",removable=true,bootindex=" + String(index) + ",bus=usb-bus.0"
+            var driveString = FORMATTER + "-device usb-storage,id=" + QemuUtils.usbImageDeviceId(file) + ",drive=drive" + String(index) + ",removable=true" + usbBootIndex(index) + ",bus=usb-bus.0"
             driveString.append(FORMATTER + " -drive if=none,format=raw,media=cdrom,id=drive" + String(index) + ",file.filename=" + Utils.shellQuote(file) + ",file.locking=off,readonly=on")
             drives.append(driveString)
         } else if media == QemuConstants.MEDIATYPE_USB {
@@ -191,7 +204,7 @@ class QemuCommandBuilder {
         } else if media == QemuConstants.MEDIATYPE_NVME {
             var driveString = FORMATTER + "-drive file=" + Utils.shellQuote(file)
             driveString.append(",if=none,id=nvme_" + String(index) + ",index=" + String(index) + ",cache=writethrough")
-            driveString.append(" -device nvme,drive=nvme_" + String(index) + ",serial=MACMULATOR_NVME_" + String(index))
+            driveString.append(" -device nvme,drive=nvme_" + String(index) + ",serial=MACMULATOR_NVME_" + String(index) + (isBootOrderSet ? ",bootindex=" + String(index) : ""))
             drives.append(driveString)
         } else if media == QemuConstants.MEDIATYPE_NVRAM {
             var driveString = FORMATTER + "-drive file=" + Utils.shellQuote(file)
@@ -200,6 +213,14 @@ class QemuCommandBuilder {
             }
             driveString.append(",if=pflash,index=1")
             drives.append(driveString)
+        } else if media == QemuConstants.MEDIATYPE_DISK, isBootOrderSet {
+            var driveString = FORMATTER + "-drive file=" + Utils.shellQuote(file)
+            if format != QemuConstants.FORMAT_UNKNOWN {
+                driveString.append(",format=" + format)
+            }
+            driveString.append(",if=none,id=disk_" + String(index) + ",index=" + String(index) + ",media=" + media)
+            drives.append(driveString)
+            diskDevices.append(FORMATTER + "-device virtio-blk-pci,drive=disk_" + String(index) + ",bootindex=" + String(index))
         } else {
             var driveString = FORMATTER + "-drive file=" + Utils.shellQuote(file)
             if format != QemuConstants.FORMAT_UNKNOWN {
@@ -423,6 +444,10 @@ class QemuCommandBuilder {
         if let tpmPath {
             let device = tpmDevice != nil ? tpmDevice! : QemuConstants.TPM_TIS_DEVICE
             cmd += FORMATTER + "-chardev socket,id=chrtpm,path=" + Utils.shellQuote(QemuUtils.tpmSocketPath(forVMAt: tpmPath)) + " -tpmdev emulator,id=tpm0,chardev=chrtpm -device " + device + ",tpmdev=tpm0"
+        }
+        // Last, so that these disks and the other devices keep the PCI slots they have with a plain -drive
+        for diskDevice in diskDevices {
+            cmd += diskDevice
         }
 
         return cmd
