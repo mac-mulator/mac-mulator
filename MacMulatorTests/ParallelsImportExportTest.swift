@@ -526,7 +526,7 @@ final class ParallelsImportExportTest: XCTestCase {
         XCTAssertEqual(QemuConstants.SUB_WINDOWS_11, windows11.subtype)
         XCTAssertEqual(QemuConstants.BOOT_UEFI_SECURE, windows11.bootMode)
         XCTAssertEqual(QemuConstants.NETWORK_E1000, windows11.networkDevice)
-        XCTAssertNotEqual(QemuConstants.VGA_RAMFB, windows11.videoDevice)
+        XCTAssertNotEqual(QemuConstants.VGA_VIRTIO_RAMFB, windows11.videoDevice)
 
         let bios = Self.windows11Configuration.replacingOccurrences(of: "<EfiEnabled>5<", with: "<EfiEnabled>0<")
         let windows7 = try importVM(makeParallelsVM("Windows 7", configuration: bios.replacingOccurrences(of: "<OsNumber>2067<", with: "<OsNumber>2059<")))
@@ -545,7 +545,7 @@ final class ParallelsImportExportTest: XCTestCase {
     func testARMGuestStaysAnARMOne() throws {
         let vm = try importVM(makeParallelsVM("Windows ARM", configuration: Self.windows11Configuration))
         XCTAssertEqual(QemuConstants.ARCH_ARM64, vm.architecture)
-        XCTAssertEqual(QemuConstants.VGA_RAMFB, vm.videoDevice)
+        XCTAssertEqual(QemuConstants.VGA_VIRTIO_RAMFB, vm.videoDevice)
         XCTAssertEqual(QemuConstants.SUB_WINDOWS_11, ParallelsConfiguration.guestOS(osType: 8, osNumber: 2063, architecture: QemuConstants.ARCH_ARM64).subtype)
         XCTAssertEqual(QemuConstants.SUB_LINUX_GENERIC, ParallelsConfiguration.guestOS(osType: 9, osNumber: 2321, architecture: QemuConstants.ARCH_ARM64).subtype)
         XCTAssertEqual(QemuConstants.SUB_DEBIAN, ParallelsConfiguration.guestOS(osType: 9, osNumber: 2310, architecture: QemuConstants.ARCH_X64).subtype)

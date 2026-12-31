@@ -115,6 +115,36 @@ class QemuCapabilitiesTest: XCTestCase {
         XCTAssertTrue(first.hasx86_64Binary)
     }
 
+    func testHybridVideoCardNeedsAQemuThatHasIt() throws {
+        let vm = VirtualMachineFactory.makeVirtualMachine(os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64)
+        vm.videoDevice = QemuConstants.VGA_VIRTIO_RAMFB
+        let utm = root.appendingPathComponent("utm")
+        try FileManager.default.createDirectory(at: utm, withIntermediateDirectories: true)
+        try makeQemu(binaries: [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64], deviceHelp: Self.deviceHelp, displayHelp: "", help: "", version: nil)
+        try makeQemu(in: utm, binaries: [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64], deviceHelp: "Display devices:\nname \"virtio-ramfb\", bus PCI", displayHelp: "", help: "", version: nil)
+
+        XCTAssertEqual(QemuConstants.VGA_RAMFB, QemuUtils.videoDevice(of: vm, QemuSettings(useBundledQemu: false, qemuPath: root.path)))
+        XCTAssertEqual(QemuConstants.VGA_VIRTIO_RAMFB, QemuUtils.videoDevice(of: vm, QemuSettings(useBundledQemu: false, qemuPath: utm.path)))
+        XCTAssertEqual(QemuConstants.VGA_VIRTIO_RAMFB, QemuUtils.videoDevice(of: vm, QemuSettings(useBundledQemu: true, qemuPath: root.path)))
+        XCTAssertEqual(QemuConstants.VGA_VIRTIO_RAMFB, vm.videoDevice)
+
+        vm.videoDevice = QemuConstants.VGA_VIRTIO_GPU
+        XCTAssertEqual(QemuConstants.VGA_VIRTIO_GPU, QemuUtils.videoDevice(of: vm, QemuSettings(useBundledQemu: false, qemuPath: root.path)))
+    }
+
+    func testHybridVideoCardIsNotUsedWhenTheDevicesOfQemuAreUnknown() throws {
+        let vm = VirtualMachineFactory.makeVirtualMachine(os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64)
+        vm.videoDevice = QemuConstants.VGA_VIRTIO_RAMFB
+        try makeQemu(binaries: [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64], deviceHelp: "", displayHelp: "", help: "", version: nil)
+        let missing = root.path + "/missing"
+
+        XCTAssertEqual([], QemuCapabilities.getInstance(forQemuPath: root.path)?.availableVideoDevices)
+        XCTAssertNil(QemuCapabilities.getInstance(forQemuPath: missing))
+        for path in [root.path, missing] {
+            XCTAssertEqual(QemuConstants.VGA_RAMFB, QemuUtils.videoDevice(of: vm, QemuSettings(useBundledQemu: false, qemuPath: path)), path)
+        }
+    }
+
     func testMissingQemuFolderHasNoCapabilities() {
         XCTAssertNil(QemuCapabilities.getInstance(forQemuPath: root.path + "/missing"))
     }
@@ -159,7 +189,7 @@ class QemuCapabilitiesTest: XCTestCase {
     }
 
     /// A Qemu folder whose emulators print the given help texts, and whose qemu-img prints the given version
-    private func makeQemu(binaries: [String], deviceHelp: String, displayHelp: String, help: String, version: String?) throws {
+    private func makeQemu(in folder: URL? = nil, binaries: [String], deviceHelp: String, displayHelp: String, help: String, version: String?) throws {
         let emulator = """
         case "$1 $2" in
           "-device help") cat <<'EOF'
@@ -177,10 +207,10 @@ class QemuCapabilitiesTest: XCTestCase {
         esac
         """
         for binary in binaries {
-            try script(at: root.appendingPathComponent(binary), binary == QemuConstants.SWTPM ? "exit 0" : emulator)
+            try script(at: (folder ?? root).appendingPathComponent(binary), binary == QemuConstants.SWTPM ? "exit 0" : emulator)
         }
         if let version {
-            try script(at: root.appendingPathComponent(QemuConstants.QEMU_IMG), "cat <<'EOF'\n\(version)\nEOF")
+            try script(at: (folder ?? root).appendingPathComponent(QemuConstants.QEMU_IMG), "cat <<'EOF'\n\(version)\nEOF")
         }
     }
 

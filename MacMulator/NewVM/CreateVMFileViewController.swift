@@ -55,7 +55,7 @@ class CreateVMFileViewController: NSViewController {
             let displayResolution = QemuConstants.RES_1280_768
             let displayOrigin = QemuConstants.ORIGIN
             let networkDevice = Utils.getNetworkForSubType(os, subtype, vmType)
-            let videoDevice = Utils.getVideoForSubType(os, subtype)
+            let videoDevice = Utils.getVideoForNewVM(os, subtype, architecture)
             let qemuDisplay = Utils.getDisplayForSubType(os, subtype)
             let enable3DAcceleration = QemuCapabilities.getInstance(forQemuPath: QemuUtils.getQemuPath())?.virGLSupported ?? false
             let enableSpiceDisplay = QemuCapabilities.getInstance(forQemuPath: QemuUtils.getQemuPath())?.spiceSupported ?? false

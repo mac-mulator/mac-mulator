@@ -699,6 +699,12 @@ class Utils {
         getProfile(os, subtype)?.videoDevice ?? QemuConstants.VGA_VIRTIO_GPU
     }
 
+    /// The profiles have the video card of the VMs saved without one, which are older than the firmware that virtio-ramfb needs.
+    /// Windows on ARM draws on virtio-ramfb without a driver, and MacMulator Tools install the driver of its virtio-gpu.
+    static func getVideoForNewVM(_ os: String, _ subtype: String?, _ architecture: String) -> String {
+        os == QemuConstants.OS_WIN && architecture == QemuConstants.ARCH_ARM64 ? QemuConstants.VGA_VIRTIO_RAMFB : getVideoForSubType(os, subtype)
+    }
+
     static func getSoundForSubType(_ os: String, _ subtype: String?) -> String {
         getProfile(os, subtype)?.sound ?? QemuConstants.SOUND_HDA
     }

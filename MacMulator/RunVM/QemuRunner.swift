@@ -567,7 +567,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
         let isNative = Utils.hostArchitecture() == QemuConstants.HOST_ARM64 && !Utils.isRunningInEmulation()
         let hvfConfigured = managedVm.hvf != nil ? managedVm.hvf! : Utils.getAccelForSubType(managedVm.os, managedVm.subtype)
         let networkDevice = getNetworkDevice()
-        var videoDevice = managedVm.videoDevice != nil ? managedVm.videoDevice! : Utils.getVideoForSubType(managedVm.os, managedVm.subtype)
+        var videoDevice = QemuUtils.videoDevice(of: managedVm, qemuSettings)
         if enable3DAcceleration ?? false {
             videoDevice = Utils.convertDeviceToGLVariant(videoDevice)
         }

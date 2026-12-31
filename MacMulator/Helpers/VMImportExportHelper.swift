@@ -540,10 +540,8 @@ class VMImportExportHelper {
         let network = configuration.networkAdapters.first(where: \.isEnabled)
         let networkDevice = network.flatMap { parallelsNetworkCard($0, os: os) } ?? defaultNetworkCard(os, subtype, architecture: architecture)
         // The profile is for the architecture of this Mac: BIOS guests need a VGA card, and ARM ones cannot have it
-        // Windows on ARM gets ramfb, which it draws on without a virtio driver. Not virtio-ramfb: on some boots, not all, its
-        // framebuffer is lost when Windows starts, and the screen stays at "Display output is not active"
-        let videoDevice = if isProfileOfGuest {
-            Utils.getVideoForSubType(os, subtype)
+        let videoDevice = if isProfileOfGuest || (os == QemuConstants.OS_WIN && architecture == QemuConstants.ARCH_ARM64) {
+            Utils.getVideoForNewVM(os, subtype, architecture)
         } else {
             architecture == QemuConstants.ARCH_ARM64 ? QemuConstants.VGA_RAMFB : QemuConstants.VGA_VIRTIO
         }
@@ -727,7 +725,7 @@ class VMImportExportHelper {
         let display = configuration.displays?.first
         let network = configuration.networks?.first
         let capabilities = QemuCapabilities.getInstance(forQemuPath: QemuUtils.getQemuPath())
-        var videoDevice = display.flatMap { UTM.macMulatorVideoDevice($0.hardware) } ?? Utils.getVideoForSubType(os, subtype)
+        var videoDevice = display.flatMap { UTM.macMulatorVideoDevice($0.hardware) } ?? Utils.getVideoForNewVM(os, subtype, architecture)
         var enable3DAcceleration = display.map { UTM.isGLVideoDevice($0.hardware) } == true && capabilities?.virGLSupported == true
         if isIntelMac {
             // For Intel macOS guests 3D acceleration means paravirtualized graphics, and virtio-vga is the device without it
