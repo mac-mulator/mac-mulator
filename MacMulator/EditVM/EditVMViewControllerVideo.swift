@@ -130,6 +130,7 @@ class EditVMViewControllerVideo: NSViewController, NSComboBoxDataSource, NSCombo
         if !updatingView, let virtualMachine {
             if (notification.object as! NSComboBox) == videoAdapterComboBox {
                 virtualMachine.videoDevice = adaptersList[videoAdapterComboBox.indexOfSelectedItem]
+                updateView()
             } else if (notification.object as! NSComboBox) == qemuDisplayComboBox {
                 virtualMachine.qemuDisplay = displaysList[qemuDisplayComboBox.indexOfSelectedItem]
             }
@@ -163,11 +164,9 @@ class EditVMViewControllerVideo: NSViewController, NSComboBoxDataSource, NSCombo
                     accelDescriptionLabel.stringValue = NSLocalizedString("EditVMViewControllerVideo.accelDescriptionLabel", comment: "")
                 }
 
-                if virtualMachine.architecture == QemuConstants.ARCH_ARM64, virtualMachine.subtype == QemuConstants.SUB_WINDOWS_11 {
-                    windowsArmDescriptionText.isHidden = false
-                } else {
-                    windowsArmDescriptionText.isHidden = true
-                }
+                // The note is about changing ramfb once the driver is installed: virtio-ramfb needs no change
+                let isWindowsOnARM = virtualMachine.architecture == QemuConstants.ARCH_ARM64 && virtualMachine.subtype == QemuConstants.SUB_WINDOWS_11
+                windowsArmDescriptionText.isHidden = !isWindowsOnARM || QemuUtils.videoDevice(of: virtualMachine) != QemuConstants.VGA_RAMFB
 
                 if spiceSupported {
                     spiceDescriptionText.isEnabled = true
