@@ -163,7 +163,7 @@ class QemuRunnerTest: XCTestCase {
 
         let arguments = try arguments(for: vm)
 
-        XCTAssertTrue(values(of: "-device", in: arguments).contains("usb-storage,id=" + QemuUtils.usbImageDeviceId(cdrom.path) + ",drive=drive1,removable=true,bootindex=1,bus=usb-bus.0"))
+        XCTAssertTrue(values(of: "-device", in: arguments).contains("usb-storage,id=" + QemuUtils.usbImageDeviceId(cdrom.path) + ",drive=drive1,removable=true,bus=usb-bus.0"))
         XCTAssertEqual(["if=none,format=raw,media=cdrom,id=drive1,file.filename=" + cdrom.path + ",file.locking=off,readonly=on"], values(of: "-drive", in: arguments))
     }
 

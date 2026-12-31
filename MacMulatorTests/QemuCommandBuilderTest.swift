@@ -243,8 +243,43 @@ class QemuCommandBuilderTest: XCTestCase {
 
         let arguments = try arguments(of: builder)
 
-        XCTAssertEqual(["usb-storage,id=" + QemuUtils.usbImageDeviceId("/VMs/tools.iso") + ",drive=drive4,removable=true,bootindex=4,bus=usb-bus.0"], values(of: "-device", in: arguments))
+        XCTAssertEqual(["usb-storage,id=" + QemuUtils.usbImageDeviceId("/VMs/tools.iso") + ",drive=drive4,removable=true,bus=usb-bus.0"], values(of: "-device", in: arguments))
         XCTAssertEqual(["if=none,format=raw,media=cdrom,id=drive4,file.filename=/VMs/tools.iso,file.locking=off,readonly=on"], values(of: "-drive", in: arguments))
+    }
+
+    func testInstalledDisksBootBeforeUsbDrivesOnARM64() throws {
+        let builder = QemuCommandBuilder(qemuPath: qemuPath, architecture: QemuConstants.ARCH_ARM64)
+            .withDrive(file: "/VMs/disk.qcow2", format: QemuConstants.FORMAT_QCOW2, index: 1, media: QemuConstants.MEDIATYPE_DISK)
+            .withDrive(file: "/VMs/nvme.qcow2", format: QemuConstants.FORMAT_QCOW2, index: 2, media: QemuConstants.MEDIATYPE_NVME)
+            .withDrive(file: "/VMs/tools.iso", format: QemuConstants.FORMAT_RAW, index: 3, media: QemuConstants.MEDIATYPE_USB_CDROM)
+            .withGuestAgentSocket("/VMs/ga.sock")
+
+        let arguments = try arguments(of: builder)
+
+        XCTAssertEqual([
+            "file=/VMs/disk.qcow2,format=qcow2,if=none,id=disk_1,index=1,media=disk",
+            "file=/VMs/nvme.qcow2,if=none,id=nvme_2,index=2,cache=writethrough",
+            "if=none,format=raw,media=cdrom,id=drive3,file.filename=/VMs/tools.iso,file.locking=off,readonly=on",
+        ], values(of: "-drive", in: arguments))
+        // The virtio disk is the last device, so it keeps the PCI slot it had with a plain -drive
+        XCTAssertEqual([
+            "nvme,drive=nvme_2,serial=MACMULATOR_NVME_2,bootindex=2",
+            "usb-storage,id=" + QemuUtils.usbImageDeviceId("/VMs/tools.iso") + ",drive=drive3,removable=true,bus=usb-bus.0",
+            "virtio-serial-pci",
+            "virtserialport,chardev=qga0,name=org.qemu.guest_agent.0",
+            "virtio-blk-pci,drive=disk_1,bootindex=1",
+        ], values(of: "-device", in: arguments))
+    }
+
+    func testInstallMediaBootsBeforeTheDiskOnARM64() throws {
+        let builder = QemuCommandBuilder(qemuPath: qemuPath, architecture: QemuConstants.ARCH_ARM64)
+            .withDrive(file: "/VMs/nvme.qcow2", format: QemuConstants.FORMAT_QCOW2, index: 1, media: QemuConstants.MEDIATYPE_NVME)
+            .withDrive(file: "/VMs/install.iso", format: QemuConstants.FORMAT_RAW, index: 0, media: QemuConstants.MEDIATYPE_USB_CDROM)
+
+        XCTAssertEqual([
+            "nvme,drive=nvme_1,serial=MACMULATOR_NVME_1,bootindex=1",
+            "usb-storage,id=" + QemuUtils.usbImageDeviceId("/VMs/install.iso") + ",drive=drive0,removable=true,bootindex=0,bus=usb-bus.0",
+        ], try values(of: "-device", in: arguments(of: builder)))
     }
 
     func testDrivesKeepTheirOrder() throws {
@@ -282,7 +317,7 @@ class QemuCommandBuilderTest: XCTestCase {
             .withDrive(file: "/VMs/disk.qcow2", format: QemuConstants.FORMAT_QCOW2, index: 0, media: QemuConstants.MEDIATYPE_DISK)
             .withEfi(file: "/VMs/efi.fd")
 
-        XCTAssertEqual(["if=pflash,format=raw,unit=0,file.filename=/VMs/efi.fd,file.locking=off", "file=/VMs/disk.qcow2,format=qcow2,index=0,media=disk"], try values(of: "-drive", in: arguments(of: builder)))
+        XCTAssertEqual(["if=pflash,format=raw,unit=0,file.filename=/VMs/efi.fd,file.locking=off", "file=/VMs/disk.qcow2,format=qcow2,if=none,id=disk_0,index=0,media=disk"], try values(of: "-drive", in: arguments(of: builder)))
     }
 
     func testCloudInitVolume() throws {
