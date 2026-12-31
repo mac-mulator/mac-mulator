@@ -100,6 +100,11 @@ jobs:
         if: matrix.arch == 'x86_64'
         run: touch .skip-macmulator-tools
 
+      # CocoaSpice has Metal shaders. The toolchain is a separate download of Xcode,
+      # and on some runners of the same image it is missing.
+      - name: Check Metal Toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+
       - name: Drop restricted entitlements
         run: |
           for ENTITLEMENTS in MacMulator/Resources/MacMulator-Enthusiast.entitlements MacMulator/Resources/MacMulator-AppStore.entitlements; do
