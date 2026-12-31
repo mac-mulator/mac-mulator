@@ -2158,7 +2158,7 @@ Gw
                                                 <font key="font" metaFont="smallSystem"/>
                                                 <string key="title">Note for Windows 11 ARM users:
 
-The virtual machine is created with "Ram framebuffer standalone device". This is required to install Windows 11 correctly on the VM. Once Windows gets installed, the "VirtIO GPU PCI" adapter can be selected. This adapter works better and offers the possibility to select the screen resolution, if you install the proper driver. The driver can be found in the DVD that you find attached to the VM when you create it.</string>
+New virtual machines use "Hybrid VirtIO GPU with Ram framebuffer fallback", which shows the screen of Windows even without a driver. After installing Windows, choose VM → Install MacMulator Tools to install the driver, which lets you select the screen resolution. If your VM was created with "Ram framebuffer standalone device", select "VirtIO GPU PCI" once the driver is installed.</string>
                                                 <color key="textColor" name="labelColor" catalog="System" colorSpace="catalog"/>
                                                 <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
                                             </textFieldCell>

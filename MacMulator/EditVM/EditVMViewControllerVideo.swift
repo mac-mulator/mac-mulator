@@ -148,7 +148,7 @@ class EditVMViewControllerVideo: NSViewController, NSComboBoxDataSource, NSCombo
                 qemuVideoBox.isHidden = false
                 updatingView = true
                 videoAdapterComboBox.reloadData()
-                videoAdapterComboBox.selectItem(at: adaptersList.firstIndex(of: virtualMachine.videoDevice ?? Utils.getVideoForSubType(virtualMachine.os, virtualMachine.subtype)) ?? 0)
+                videoAdapterComboBox.selectItem(at: adaptersList.firstIndex(of: QemuUtils.videoDevice(of: virtualMachine)) ?? 0)
                 qemuDisplayComboBox.reloadData()
                 qemuDisplayComboBox.selectItem(at: displaysList.firstIndex(of: virtualMachine.qemuDisplay ?? Utils.getDisplayForSubType(virtualMachine.os, virtualMachine.subtype)) ?? 0)
                 updatingView = false

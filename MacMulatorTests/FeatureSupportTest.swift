@@ -210,6 +210,21 @@ class FeatureSupportTest: XCTestCase {
         }
     }
 
+    func testNewWindowsVMsOnARMHaveTheHybridVideoCard() {
+        XCTAssertEqual(QemuConstants.VGA_VIRTIO_RAMFB, Utils.getVideoForNewVM(QemuConstants.OS_WIN, QemuConstants.SUB_WINDOWS_11, QemuConstants.ARCH_ARM64))
+
+        for (os, subtype, architecture) in [
+            (QemuConstants.OS_WIN, QemuConstants.SUB_WINDOWS_11, QemuConstants.ARCH_X64),
+            (QemuConstants.OS_WIN, QemuConstants.SUB_WINDOWS_10, QemuConstants.ARCH_X64),
+            (QemuConstants.OS_LINUX, QemuConstants.SUB_DEBIAN, QemuConstants.ARCH_ARM64),
+        ] {
+            XCTAssertEqual(Utils.getVideoForSubType(os, subtype), Utils.getVideoForNewVM(os, subtype, architecture), subtype)
+        }
+
+        // A VM saved without a video card is older than the firmware that virtio-ramfb needs
+        XCTAssertNotEqual(QemuConstants.VGA_VIRTIO_RAMFB, Utils.getVideoForSubType(QemuConstants.OS_WIN, QemuConstants.SUB_WINDOWS_11))
+    }
+
     func testOpenGLVariantsOfVideoDevices() {
         XCTAssertEqual(QemuConstants.VGA_VIRTIO_GPU_GL, Utils.convertDeviceToGLVariant(QemuConstants.VGA_VIRTIO_GPU))
         XCTAssertEqual(QemuConstants.VGA_VIRTIO_GPU_GL_DEVICE, Utils.convertDeviceToGLVariant(QemuConstants.VGA_VIRTIO_GPU_DEVICE))
