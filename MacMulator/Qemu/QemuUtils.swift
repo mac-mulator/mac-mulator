@@ -595,7 +595,10 @@ class QemuUtils {
         let codePath = firmware.codePath(in: vm)
         guard vm.architecture == QemuConstants.ARCH_X64, FileManager.default.fileExists(atPath: codePath) else { return }
         let contents = try Data(contentsOf: URL(fileURLWithPath: codePath))
-        guard let length = UTMQemuConfiguration.variableStoreLength(contents) else { return }
+        // Every Intel firmware of MacMulator starts with its variables: without them the file is damaged, or not one of ours
+        guard let length = UTMQemuConfiguration.variableStoreLength(contents) else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: codePath])
+        }
         try contents.prefix(length).write(to: URL(fileURLWithPath: firmware.variablesPath(in: vm)), options: .atomic)
     }
 

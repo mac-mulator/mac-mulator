@@ -119,6 +119,26 @@ class VMFilesTest: XCTestCase {
         XCTAssertEqual([QemuConstants.MEDIATYPE_EFI], vm.drives.map(\.mediaType))
     }
 
+    func testFirmwareIsKeptWhenItsVariablesAreNotRecognized() throws {
+        let vm = makeVM(architecture: QemuConstants.ARCH_X64)
+        try QemuUtils.updateFirmware(of: vm)
+        let firmware = Data(repeating: 0xFF, count: 0x1000)
+        try firmware.write(to: URL(fileURLWithPath: vm.path + "/efi-0.fd"))
+
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
+        XCTAssertThrowsError(try QemuUtils.updateFirmware(of: vm)) { error in
+            XCTAssertEqual(.fileReadCorruptFile, (error as? CocoaError)?.code)
+        }
+
+        XCTAssertEqual(["efi-0.fd"], try firmwareFiles(of: vm))
+        XCTAssertEqual(firmware, FileManager.default.contents(atPath: vm.path + "/efi-0.fd"))
+        XCTAssertEqual([QemuConstants.MEDIATYPE_EFI], vm.drives.map(\.mediaType))
+
+        vm.bootMode = QemuConstants.BOOT_BIOS
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertEqual([], try firmwareFiles(of: vm), "BIOS keeps no variables, so it does not need to read them")
+    }
+
     func testEachUEFIModeKeepsItsOwnVariablesOnARM() throws {
         let vm = makeVM(architecture: QemuConstants.ARCH_ARM64)
         let secureVariables = Data("secure variables".utf8)
