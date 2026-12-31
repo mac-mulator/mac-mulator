@@ -31,6 +31,10 @@ distributions, and macOS with OpenCore.
 `patches/0003-Map-the-TPM-of-the-ARM-virt-machine.patch` fixes a bug of EDK2: without it, the ARM64 firmware crashes when
 the VM has a TPM, as Windows 11 does. When updating, check whether it is still needed.
 
+`patches/0004-Keep-the-ramfb-of-virtio-ramfb.patch` is for the `virtio-ramfb` card of UTM's Qemu. EDK2 would use it as a
+`virtio-gpu` too, and turn that off when the guest starts: the screen of Windows, which has no driver for it when it is
+installed, could stay at "Display output is not active".
+
 ## Secure Boot keys
 
 `build.sh` enrolls them in the variables of the Secure Boot firmwares:

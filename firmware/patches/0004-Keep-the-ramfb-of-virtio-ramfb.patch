@@ -1,0 +1,43 @@
+diff --git a/OvmfPkg/VirtioGpuDxe/DriverBinding.c b/OvmfPkg/VirtioGpuDxe/DriverBinding.c
+index 80eac08..74521ff 100644
+--- a/OvmfPkg/VirtioGpuDxe/DriverBinding.c
++++ b/OvmfPkg/VirtioGpuDxe/DriverBinding.c
+@@ -12,6 +12,7 @@
+ #include <Library/DevicePathLib.h>
+ #include <Library/MemoryAllocationLib.h>
+ #include <Library/PrintLib.h>
++#include <Library/QemuFwCfgLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
+ #include <Library/UefiLib.h>
+ #include <Protocol/ComponentName2.h>
+@@ -564,6 +565,18 @@ VirtioGpuDriverBindingSupported (
+ {
+   EFI_STATUS              Status;
+   VIRTIO_DEVICE_PROTOCOL  *VirtIo;
++  FIRMWARE_CONFIG_ITEM    RamfbItem;
++  UINTN                   RamfbSize;
++
++  //
++  // The virtio-ramfb device of UTM is a virtio-gpu that shows a ramfb until the
++  // guest starts to use it. QemuRamfbDxe drives the ramfb: here the device would
++  // be used and then reset at ExitBootServices(), and the screen of a guest that
++  // has no virtio-gpu driver could stay blank.
++  //
++  if (!EFI_ERROR (QemuFwCfgFindFile ("etc/ramfb", &RamfbItem, &RamfbSize))) {
++    return EFI_UNSUPPORTED;
++  }
+ 
+   //
+   // - If RemainingDevicePath is NULL: the caller is interested in creating all
+diff --git a/OvmfPkg/VirtioGpuDxe/VirtioGpu.inf b/OvmfPkg/VirtioGpuDxe/VirtioGpu.inf
+index 7e929fd..ac80616 100644
+--- a/OvmfPkg/VirtioGpuDxe/VirtioGpu.inf
++++ b/OvmfPkg/VirtioGpuDxe/VirtioGpu.inf
+@@ -34,6 +34,7 @@
+   DevicePathLib
+   MemoryAllocationLib
+   PrintLib
++  QemuFwCfgLib
+   UefiBootServicesTableLib
+   UefiDriverEntryPoint
+   UefiLib
