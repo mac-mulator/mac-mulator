@@ -459,94 +459,166 @@ class QemuUtils {
         try? FileManager.default.removeItem(at: URL(fileURLWithPath: virtualMachine.path + "/opencore-0.img"))
     }
 
-    static func populateUEFIConfig(virtualMachine: VirtualMachine) {
-        if !virtualMachine.containsVirtualDrive(virtualMachine.path + "/efi-0.fd") {
-            let virtualEfi = VirtualDrive(
-                path: virtualMachine.path + "/" + QemuConstants.MEDIATYPE_EFI + "-0." + MacMulatorConstants.EFI_EXTENSION,
-                name: QemuConstants.MEDIATYPE_EFI + "-0",
-                format: QemuConstants.FORMAT_RAW,
-                mediaType: QemuConstants.MEDIATYPE_EFI,
-                size: 0
-            )
-            virtualMachine.addVirtualDrive(virtualEfi)
-            virtualMachine.writeToPlist()
+    /// The files of a UEFI boot mode. On ARM the variables are always in a file of their own. On Intel they are at the start of
+    /// the firmware: their file only exists while the VM uses the other mode, and MacMulator never gives it to Qemu.
+    private struct Firmware {
+        let codeMediaType: String
+        let variablesMediaType: String
+        let intelResource: String
+        let armResource: String
+        let armVariablesResource: String
+
+        var mediaTypes: [String] {
+            [codeMediaType, variablesMediaType]
         }
-        if !FileManager.default.fileExists(atPath: virtualMachine.path + "/efi-0.fd") {
-            if virtualMachine.architecture == QemuConstants.ARCH_X64 {
-                try? FileManager.default.copyItem(atPath: Bundle.main.path(forResource: "EFI_x64.fd", ofType: nil)!, toPath: virtualMachine.path + "/efi-0.fd")
-            } else if virtualMachine.architecture == QemuConstants.ARCH_ARM64 {
-                try? FileManager.default.copyItem(atPath: Bundle.main.path(forResource: "EFI_ARM.fd", ofType: nil)!, toPath: virtualMachine.path + "/efi-0.fd")
-            }
+
+        func codePath(in vm: VirtualMachine) -> String {
+            vm.path + "/" + codeMediaType + "-0." + MacMulatorConstants.EFI_EXTENSION
         }
-        if virtualMachine.architecture == QemuConstants.ARCH_ARM64 {
-            if !virtualMachine.containsVirtualDrive(virtualMachine.path + "/efi-vars-0.fd") {
-                let virtualEfi = VirtualDrive(
-                    path: virtualMachine.path + "/" + QemuConstants.MEDIATYPE_EFI_VARS + "-0." + MacMulatorConstants.EFI_EXTENSION,
-                    name: QemuConstants.MEDIATYPE_EFI_VARS + "-0",
-                    format: QemuConstants.FORMAT_RAW,
-                    mediaType: QemuConstants.MEDIATYPE_EFI_VARS,
-                    size: 0
-                )
-                virtualMachine.addVirtualDrive(virtualEfi)
-                virtualMachine.writeToPlist()
-            }
-            if !FileManager.default.fileExists(atPath: virtualMachine.path + "/efi-vars-0.fd") {
-                try? FileManager.default.copyItem(atPath: Bundle.main.path(forResource: "EFI_VARS_ARM.fd", ofType: nil)!, toPath: virtualMachine.path + "/efi-vars-0.fd")
-            }
+
+        func variablesPath(in vm: VirtualMachine) -> String {
+            vm.path + "/" + variablesMediaType + "-0." + MacMulatorConstants.EFI_EXTENSION
         }
     }
 
-    static func removeUEFIConfig(virtualMachine: VirtualMachine) {
-        try? FileManager.default.removeItem(at: URL(fileURLWithPath: virtualMachine.path + "/efi-0.fd"))
-        try? FileManager.default.removeItem(at: URL(fileURLWithPath: virtualMachine.path + "/efi-vars-0.fd"))
-        virtualMachine.removeVirtualDrive(virtualMachine.path + "/efi-0.fd")
-        virtualMachine.removeVirtualDrive(virtualMachine.path + "/efi-vars-0.fd")
-        virtualMachine.writeToPlist()
+    private static let firmwares = [
+        QemuConstants.BOOT_UEFI: Firmware(
+            codeMediaType: QemuConstants.MEDIATYPE_EFI,
+            variablesMediaType: QemuConstants.MEDIATYPE_EFI_VARS,
+            intelResource: "EFI_x64.fd",
+            armResource: "EFI_ARM.fd",
+            armVariablesResource: "EFI_VARS_ARM.fd"
+        ),
+        QemuConstants.BOOT_UEFI_SECURE: Firmware(
+            codeMediaType: QemuConstants.MEDIATYPE_EFI_SECURE,
+            variablesMediaType: QemuConstants.MEDIATYPE_EFI_SECURE_VARS,
+            intelResource: "SECURE_EFI_x64.fd",
+            armResource: "SECURE_EFI_ARM.fd",
+            armVariablesResource: "SECURE_EFI_VARS_ARM.fd"
+        ),
+    ]
+
+    private static func hasBootModes(_ vm: VirtualMachine) -> Bool {
+        vm.architecture == QemuConstants.ARCH_X64 || vm.architecture == QemuConstants.ARCH_ARM64
+    }
+
+    private static func bootMode(of vm: VirtualMachine) -> String {
+        vm.bootMode ?? Utils.getBootModeForSubType(vm.os, vm.subtype)
+    }
+
+    /// Whether the drive is the firmware of a boot mode the VM does not use
+    static func isUnusedFirmware(_ drive: VirtualDrive, of vm: VirtualMachine) -> Bool {
+        guard hasBootModes(vm) else { return false }
+        let mode = bootMode(of: vm)
+        return firmwares.contains { $0.key != mode && $0.value.mediaTypes.contains(drive.mediaType) }
+    }
+
+    /// Gives the VM the firmware of its boot mode, and only that one. The firmware it already has is never replaced.
+    /// Between UEFI and UEFI Secure each mode keeps its own variables, while BIOS leaves no UEFI file in the VM.
+    static func updateFirmware(of vm: VirtualMachine) throws {
+        guard hasBootModes(vm) else { return }
+        let mode = bootMode(of: vm)
+        // A custom command does not follow the boot mode, and may refer to any of the files
+        if vm.qemuCommand == nil {
+            for (unusedMode, firmware) in firmwares where unusedMode != mode {
+                if firmwares[mode] != nil {
+                    try setAsideVariables(of: firmware, in: vm)
+                } else {
+                    try removeFile(firmware.variablesPath(in: vm))
+                }
+                try removeFile(firmware.codePath(in: vm))
+            }
+            let driveCount = vm.drives.count
+            vm.drives.removeAll { isUnusedFirmware($0, of: vm) }
+            if vm.drives.count != driveCount {
+                vm.writeToPlist()
+            }
+        }
+        if let firmware = firmwares[mode] {
+            try populate(firmware, in: vm)
+        }
+    }
+
+    static func populateUEFIConfig(virtualMachine: VirtualMachine) {
+        if let firmware = firmwares[QemuConstants.BOOT_UEFI] {
+            try? populate(firmware, in: virtualMachine)
+        }
     }
 
     static func populateUEFISecureConfig(virtualMachine: VirtualMachine) {
-        if !virtualMachine.containsVirtualDrive(virtualMachine.path + "/efi-secure-0.fd") {
-            let virtualEfi = VirtualDrive(
-                path: virtualMachine.path + "/" + QemuConstants.MEDIATYPE_EFI_SECURE + "-0." + MacMulatorConstants.EFI_EXTENSION,
-                name: QemuConstants.MEDIATYPE_EFI_SECURE + "-0",
-                format: QemuConstants.FORMAT_RAW,
-                mediaType: QemuConstants.MEDIATYPE_EFI_SECURE,
-                size: 0
-            )
-            virtualMachine.addVirtualDrive(virtualEfi)
-            virtualMachine.writeToPlist()
-        }
-        if !FileManager.default.fileExists(atPath: virtualMachine.path + "/efi-secure-0.fd") {
-            if virtualMachine.architecture == QemuConstants.ARCH_X64 {
-                try? FileManager.default.copyItem(atPath: Bundle.main.path(forResource: "SECURE_EFI_x64.fd", ofType: nil)!, toPath: virtualMachine.path + "/efi-secure-0.fd")
-            } else if virtualMachine.architecture == QemuConstants.ARCH_ARM64 {
-                try? FileManager.default.copyItem(atPath: Bundle.main.path(forResource: "SECURE_EFI_ARM.fd", ofType: nil)!, toPath: virtualMachine.path + "/efi-secure-0.fd")
-            }
-        }
-        if virtualMachine.architecture == QemuConstants.ARCH_ARM64 {
-            if !virtualMachine.containsVirtualDrive(virtualMachine.path + "/efi-secure-vars-0.fd") {
-                let virtualEfi = VirtualDrive(
-                    path: virtualMachine.path + "/" + QemuConstants.MEDIATYPE_EFI_SECURE_VARS + "-0." + MacMulatorConstants.EFI_EXTENSION,
-                    name: QemuConstants.MEDIATYPE_EFI_SECURE_VARS + "-0",
-                    format: QemuConstants.FORMAT_RAW,
-                    mediaType: QemuConstants.MEDIATYPE_EFI_SECURE_VARS,
-                    size: 0
-                )
-                virtualMachine.addVirtualDrive(virtualEfi)
-                virtualMachine.writeToPlist()
-            }
-            if !FileManager.default.fileExists(atPath: virtualMachine.path + "/efi-secure-vars-0.fd") {
-                try? FileManager.default.copyItem(atPath: Bundle.main.path(forResource: "SECURE_EFI_VARS_ARM.fd", ofType: nil)!, toPath: virtualMachine.path + "/efi-secure-vars-0.fd")
-            }
+        if let firmware = firmwares[QemuConstants.BOOT_UEFI_SECURE] {
+            try? populate(firmware, in: virtualMachine)
         }
     }
 
-    static func removeUEFISecureConfig(virtualMachine: VirtualMachine) {
-        try? FileManager.default.removeItem(at: URL(fileURLWithPath: virtualMachine.path + "/efi-secure-0.fd"))
-        try? FileManager.default.removeItem(at: URL(fileURLWithPath: virtualMachine.path + "/efi-secure-vars-0.fd"))
-        virtualMachine.removeVirtualDrive(virtualMachine.path + "/efi-secure-0.fd")
-        virtualMachine.removeVirtualDrive(virtualMachine.path + "/efi-secure-vars-0.fd")
-        virtualMachine.writeToPlist()
+    private static func populate(_ firmware: Firmware, in vm: VirtualMachine) throws {
+        let fileManager = FileManager.default
+        let codePath = firmware.codePath(in: vm)
+        let variablesPath = firmware.variablesPath(in: vm)
+        if vm.architecture == QemuConstants.ARCH_ARM64 {
+            if !fileManager.fileExists(atPath: codePath) {
+                try fileManager.copyItem(atPath: resourcePath(firmware.armResource), toPath: codePath)
+            }
+            if !fileManager.fileExists(atPath: variablesPath) {
+                try fileManager.copyItem(atPath: resourcePath(firmware.armVariablesResource), toPath: variablesPath)
+            }
+            addFirmwareDrive(firmware.codeMediaType, path: codePath, to: vm)
+            addFirmwareDrive(firmware.variablesMediaType, path: variablesPath, to: vm)
+        } else if vm.architecture == QemuConstants.ARCH_X64 {
+            if !fileManager.fileExists(atPath: codePath) {
+                try copyIntelFirmware(firmware, to: vm)
+            }
+            addFirmwareDrive(firmware.codeMediaType, path: codePath, to: vm)
+        }
+    }
+
+    private static func copyIntelFirmware(_ firmware: Firmware, to vm: VirtualMachine) throws {
+        let source = try resourcePath(firmware.intelResource)
+        let codePath = firmware.codePath(in: vm)
+        let variablesPath = firmware.variablesPath(in: vm)
+        guard FileManager.default.fileExists(atPath: variablesPath) else {
+            try FileManager.default.copyItem(atPath: source, toPath: codePath)
+            return
+        }
+        var contents = try Data(contentsOf: URL(fileURLWithPath: source))
+        let variables = try Data(contentsOf: URL(fileURLWithPath: variablesPath))
+        // Variables of another size are of a firmware with another layout: the VM starts from the default ones
+        if let length = UTMQemuConfiguration.variableStoreLength(contents), length == variables.count, UTMQemuConfiguration.variableStoreLength(variables) == length {
+            contents.replaceSubrange(0 ..< length, with: variables)
+        }
+        try contents.write(to: URL(fileURLWithPath: codePath), options: .atomic)
+        try removeFile(variablesPath)
+    }
+
+    /// Only for Intel: on ARM the variables already are in a file of their own
+    private static func setAsideVariables(of firmware: Firmware, in vm: VirtualMachine) throws {
+        let codePath = firmware.codePath(in: vm)
+        guard vm.architecture == QemuConstants.ARCH_X64, FileManager.default.fileExists(atPath: codePath) else { return }
+        let contents = try Data(contentsOf: URL(fileURLWithPath: codePath))
+        // Every Intel firmware of MacMulator starts with its variables: without them the file is damaged, or not one of ours
+        guard let length = UTMQemuConfiguration.variableStoreLength(contents) else {
+            throw CocoaError(.fileReadCorruptFile, userInfo: [NSFilePathErrorKey: codePath])
+        }
+        try contents.prefix(length).write(to: URL(fileURLWithPath: firmware.variablesPath(in: vm)), options: .atomic)
+    }
+
+    private static func addFirmwareDrive(_ mediaType: String, path: String, to vm: VirtualMachine) {
+        guard !vm.containsVirtualDrive(path) else { return }
+        vm.addVirtualDrive(VirtualDrive(path: path, name: mediaType + "-0", format: QemuConstants.FORMAT_RAW, mediaType: mediaType, size: 0))
+        vm.writeToPlist()
+    }
+
+    private static func resourcePath(_ name: String) throws -> String {
+        guard let path = Bundle.main.path(forResource: name, ofType: nil) else {
+            throw CocoaError(.fileNoSuchFile, userInfo: [NSFilePathErrorKey: name])
+        }
+        return path
+    }
+
+    private static func removeFile(_ path: String) throws {
+        if FileManager.default.fileExists(atPath: path) {
+            try FileManager.default.removeItem(atPath: path)
+        }
     }
 
     static func requiresOpenCore(_ vm: VirtualMachine) -> Bool {

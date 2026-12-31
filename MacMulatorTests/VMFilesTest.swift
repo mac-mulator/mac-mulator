@@ -50,17 +50,129 @@ class VMFilesTest: XCTestCase {
         XCTAssertEqual(savedVariables, FileManager.default.contents(atPath: vm.path + "/efi-vars-0.fd"))
     }
 
-    func testRemoveUEFI() throws {
+    func testBIOSLeavesNoFirmwareInTheVM() throws {
+        for architecture in [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64] {
+            let vm = makeVM(architecture: architecture)
+            vm.addVirtualDrive(VirtualDrive(path: vm.path + "/disk-0.qvd", name: "disk-0", format: QemuConstants.FORMAT_QCOW2, mediaType: QemuConstants.MEDIATYPE_DISK, size: 10))
+            for bootMode in [QemuConstants.BOOT_UEFI, QemuConstants.BOOT_UEFI_SECURE, QemuConstants.BOOT_BIOS] {
+                vm.bootMode = bootMode
+                try QemuUtils.updateFirmware(of: vm)
+            }
+
+            XCTAssertEqual(["disk-0"], vm.drives.map(\.name), architecture)
+            XCTAssertEqual([], try firmwareFiles(of: vm), architecture)
+            XCTAssertEqual(["disk-0"], VirtualMachine.readFromPlist(vm.path, MacMulatorConstants.INFO_PLIST)?.drives.map(\.name), architecture)
+        }
+    }
+
+    func testEachUEFIModeKeepsItsOwnVariablesOnIntel() throws {
+        let vm = makeVM(architecture: QemuConstants.ARCH_X64)
+        let secureTemplate = try resource("SECURE_EFI_x64.fd")
+        let length = try XCTUnwrap(UTMQemuConfiguration.variableStoreLength(secureTemplate))
+        let secureURL = URL(fileURLWithPath: vm.path + "/efi-secure-0.fd")
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
+        try QemuUtils.updateFirmware(of: vm)
+        // The variables change, and the code is of an older version
+        var used = secureTemplate
+        used[length - 1] ^= 0xFF
+        used[length] ^= 0xFF
+        try used.write(to: secureURL)
+
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertEqual(used, try Data(contentsOf: secureURL), "without a change of mode the firmware stays")
+
+        vm.bootMode = QemuConstants.BOOT_UEFI
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertEqual(["efi-0.fd", "efi-secure-vars-0.fd"], try firmwareFiles(of: vm))
+        XCTAssertEqual([QemuConstants.MEDIATYPE_EFI], vm.drives.map(\.mediaType))
+        XCTAssertEqual(try resource("EFI_x64.fd"), FileManager.default.contents(atPath: vm.path + "/efi-0.fd"), "the variables of the other mode are not used")
+
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertEqual(["efi-secure-0.fd", "efi-vars-0.fd"], try firmwareFiles(of: vm))
+        XCTAssertEqual([QemuConstants.MEDIATYPE_EFI_SECURE], vm.drives.map(\.mediaType))
+        let restored = try Data(contentsOf: secureURL)
+        XCTAssertEqual(used.prefix(length), restored.prefix(length))
+        XCTAssertEqual(secureTemplate.suffix(from: length), restored.suffix(from: length))
+    }
+
+    func testVariablesOfAnotherSizeAreNotUsed() throws {
+        let vm = makeVM(architecture: QemuConstants.ARCH_X64)
+        try Data("variables".utf8).write(to: URL(fileURLWithPath: vm.path + "/efi-vars-0.fd"))
+
+        try QemuUtils.updateFirmware(of: vm)
+
+        XCTAssertEqual(try resource("EFI_x64.fd"), FileManager.default.contents(atPath: vm.path + "/efi-0.fd"))
+        XCTAssertEqual(["efi-0.fd"], try firmwareFiles(of: vm))
+    }
+
+    func testFirmwareIsKeptWhenItsVariablesCannotBeSetAside() throws {
+        let vm = makeVM(architecture: QemuConstants.ARCH_X64)
+        try QemuUtils.updateFirmware(of: vm)
+        // A folder in the place of the file makes the write fail
+        try FileManager.default.createDirectory(atPath: vm.path + "/efi-vars-0.fd/folder", withIntermediateDirectories: true)
+
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
+        XCTAssertThrowsError(try QemuUtils.updateFirmware(of: vm))
+
+        XCTAssertEqual(try resource("EFI_x64.fd"), FileManager.default.contents(atPath: vm.path + "/efi-0.fd"))
+        XCTAssertEqual([QemuConstants.MEDIATYPE_EFI], vm.drives.map(\.mediaType))
+    }
+
+    func testFirmwareIsKeptWhenItsVariablesAreNotRecognized() throws {
+        let vm = makeVM(architecture: QemuConstants.ARCH_X64)
+        try QemuUtils.updateFirmware(of: vm)
+        let firmware = Data(repeating: 0xFF, count: 0x1000)
+        try firmware.write(to: URL(fileURLWithPath: vm.path + "/efi-0.fd"))
+
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
+        XCTAssertThrowsError(try QemuUtils.updateFirmware(of: vm)) { error in
+            XCTAssertEqual(.fileReadCorruptFile, (error as? CocoaError)?.code)
+        }
+
+        XCTAssertEqual(["efi-0.fd"], try firmwareFiles(of: vm))
+        XCTAssertEqual(firmware, FileManager.default.contents(atPath: vm.path + "/efi-0.fd"))
+        XCTAssertEqual([QemuConstants.MEDIATYPE_EFI], vm.drives.map(\.mediaType))
+
+        vm.bootMode = QemuConstants.BOOT_BIOS
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertEqual([], try firmwareFiles(of: vm), "BIOS keeps no variables, so it does not need to read them")
+    }
+
+    func testEachUEFIModeKeepsItsOwnVariablesOnARM() throws {
         let vm = makeVM(architecture: QemuConstants.ARCH_ARM64)
-        vm.addVirtualDrive(VirtualDrive(path: vm.path + "/disk-0.qvd", name: "disk-0", format: QemuConstants.FORMAT_QCOW2, mediaType: QemuConstants.MEDIATYPE_DISK, size: 10))
-        QemuUtils.populateUEFIConfig(virtualMachine: vm)
+        let secureVariables = Data("secure variables".utf8)
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
+        try QemuUtils.updateFirmware(of: vm)
+        try secureVariables.write(to: URL(fileURLWithPath: vm.path + "/efi-secure-vars-0.fd"))
 
-        QemuUtils.removeUEFIConfig(virtualMachine: vm)
+        vm.bootMode = QemuConstants.BOOT_UEFI
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertEqual(["efi-0.fd", "efi-secure-vars-0.fd", "efi-vars-0.fd"], try firmwareFiles(of: vm))
+        XCTAssertEqual([QemuConstants.MEDIATYPE_EFI, QemuConstants.MEDIATYPE_EFI_VARS], vm.drives.map(\.mediaType))
+        XCTAssertEqual(try resource("EFI_VARS_ARM.fd"), FileManager.default.contents(atPath: vm.path + "/efi-vars-0.fd"))
 
-        XCTAssertEqual(["disk-0"], vm.drives.map(\.name))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/efi-0.fd"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/efi-vars-0.fd"))
-        XCTAssertEqual(["disk-0"], VirtualMachine.readFromPlist(vm.path, MacMulatorConstants.INFO_PLIST)?.drives.map(\.name))
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertEqual(["efi-secure-0.fd", "efi-secure-vars-0.fd", "efi-vars-0.fd"], try firmwareFiles(of: vm))
+        XCTAssertEqual([QemuConstants.MEDIATYPE_EFI_SECURE, QemuConstants.MEDIATYPE_EFI_SECURE_VARS], vm.drives.map(\.mediaType))
+        XCTAssertEqual(secureVariables, FileManager.default.contents(atPath: vm.path + "/efi-secure-vars-0.fd"))
+    }
+
+    func testFirmwareOfVMsWithACustomCommandIsNotRemoved() throws {
+        for architecture in [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64] {
+            let vm = makeVM(architecture: architecture)
+            try QemuUtils.updateFirmware(of: vm)
+            let files = try firmwareFiles(of: vm)
+            let drives = vm.drives.map(\.name)
+            vm.qemuCommand = "qemu-system-" + architecture
+
+            vm.bootMode = QemuConstants.BOOT_BIOS
+            try QemuUtils.updateFirmware(of: vm)
+
+            XCTAssertEqual(files, try firmwareFiles(of: vm), architecture)
+            XCTAssertEqual(drives, vm.drives.map(\.name), architecture)
+        }
     }
 
     func testARMVariablesHaveNoBootEntries() throws {
@@ -81,12 +193,6 @@ class VMFilesTest: XCTestCase {
         XCTAssertEqual([QemuConstants.MEDIATYPE_EFI_SECURE, QemuConstants.MEDIATYPE_EFI_SECURE_VARS], vm.drives.map(\.mediaType))
         XCTAssertEqual(try resource("SECURE_EFI_ARM.fd"), FileManager.default.contents(atPath: vm.path + "/efi-secure-0.fd"))
         XCTAssertEqual(try resource("SECURE_EFI_VARS_ARM.fd"), FileManager.default.contents(atPath: vm.path + "/efi-secure-vars-0.fd"))
-
-        QemuUtils.removeUEFISecureConfig(virtualMachine: vm)
-
-        XCTAssertEqual([], vm.drives.map(\.mediaType))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/efi-secure-0.fd"))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/efi-secure-vars-0.fd"))
     }
 
     func testSecureBootUEFIOfIntelVMs() throws {
@@ -193,6 +299,10 @@ class VMFilesTest: XCTestCase {
         vm.path = root.appendingPathComponent(UUID().uuidString).path
         try? FileManager.default.createDirectory(atPath: vm.path, withIntermediateDirectories: true)
         return vm
+    }
+
+    private func firmwareFiles(of vm: VirtualMachine) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: vm.path).filter { $0.hasSuffix(".fd") }.sorted()
     }
 
     private func resource(_ name: String) throws -> Data {

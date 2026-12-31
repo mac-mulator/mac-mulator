@@ -426,6 +426,7 @@
 "QemuDiskImageManager.cannotReadImage" = "No se puede leer %@.";
 "QemuDiskImageManager.cannotWriteImage" = "No se puede escribir %@.";
 "QemuMonitor.connectionClosed" = "La VM ha cerrado la conexión.";
+"QemuRunner.firmwareFailed" = "No se ha podido preparar el firmware UEFI de la VM: %@";
 "QemuRunner.networkModeUnsupported" = "%@ no puede arrancar: su tipo de máquina solo admite la red NAT. Para ejecutarla, elige NAT en sus ajustes de Red o desactiva la red.";
 "QemuRunner.noBridgeInterface" = "no se puede usar en puente ninguna interfaz de red";
 "QemuSpiceViewerViewController.connecting" = "Conectando a %@…";
