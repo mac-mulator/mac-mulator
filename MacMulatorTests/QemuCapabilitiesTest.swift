@@ -132,6 +132,19 @@ class QemuCapabilitiesTest: XCTestCase {
         XCTAssertEqual(QemuConstants.VGA_VIRTIO_GPU, QemuUtils.videoDevice(of: vm, QemuSettings(useBundledQemu: false, qemuPath: root.path)))
     }
 
+    func testHybridVideoCardIsNotUsedWhenTheDevicesOfQemuAreUnknown() throws {
+        let vm = VirtualMachineFactory.makeVirtualMachine(os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_ARM64)
+        vm.videoDevice = QemuConstants.VGA_VIRTIO_RAMFB
+        try makeQemu(binaries: [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64], deviceHelp: "", displayHelp: "", help: "", version: nil)
+        let missing = root.path + "/missing"
+
+        XCTAssertEqual([], QemuCapabilities.getInstance(forQemuPath: root.path)?.availableVideoDevices)
+        XCTAssertNil(QemuCapabilities.getInstance(forQemuPath: missing))
+        for path in [root.path, missing] {
+            XCTAssertEqual(QemuConstants.VGA_RAMFB, QemuUtils.videoDevice(of: vm, QemuSettings(useBundledQemu: false, qemuPath: path)), path)
+        }
+    }
+
     func testMissingQemuFolderHasNoCapabilities() {
         XCTAssertNil(QemuCapabilities.getInstance(forQemuPath: root.path + "/missing"))
     }

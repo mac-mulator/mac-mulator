@@ -182,15 +182,15 @@ class QemuUtils {
         #endif
     }
 
-    /// The video card that a VM starts with. Only the Qemu of UTM has virtio-ramfb: with another one the VM gets its ramfb alone.
+    /// The video card that a VM starts with. Only the Qemu of UTM has virtio-ramfb: another one must list it, or the VM gets ramfb,
+    /// also when its devices cannot be read.
     static func videoDevice(of vm: VirtualMachine, _ settings: QemuSettings = .workspace) -> String {
         let videoDevice = vm.videoDevice ?? Utils.getVideoForSubType(vm.os, vm.subtype)
         let qemuPath = getQemuPath(for: vm, settings)
-        guard videoDevice == QemuConstants.VGA_VIRTIO_RAMFB, !isBundledQemu(qemuPath),
-              let availableDevices = QemuCapabilities.getInstance(forQemuPath: qemuPath)?.availableVideoDevices, !availableDevices.isEmpty
-        else {
+        guard videoDevice == QemuConstants.VGA_VIRTIO_RAMFB, !isBundledQemu(qemuPath) else {
             return videoDevice
         }
+        let availableDevices = QemuCapabilities.getInstance(forQemuPath: qemuPath)?.availableVideoDevices ?? []
         return availableDevices.contains(videoDevice) ? videoDevice : QemuConstants.VGA_RAMFB
     }
 
