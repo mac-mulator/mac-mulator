@@ -7,6 +7,10 @@ name: Build and Test
 # MacMulator Enthusiast runs MacMulatorTests and MacMulatorIntegrationTests, with
 # code coverage; MacMulator App Store runs MacMulatorAppStoreTests.
 #
+# Both run on Apple silicon with Xcode 27 and on Intel with Xcode 26. The code
+# that needs the macOS 27 SDK is only built for arm64, so Xcode 26 builds the
+# app for Intel but not for Apple silicon.
+#
 # Runners have no Apple signing identity: everything is signed ad hoc, and the
 # restricted entitlements that need a provisioning profile are dropped, as
 # ci_scripts/ci_pre_xcodebuild.sh does on Xcode Cloud (here for both flavors).
@@ -27,7 +31,6 @@ permissions:
   contents: read
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   # Ad hoc signing, without hardened runtime so the host app can load the
   # ad hoc signed test bundle.
   SIGNING_SETTINGS: >-
@@ -39,8 +42,8 @@ env:
 
 jobs:
   build-and-test:
-    name: ${{ matrix.scheme }}
-    runs-on: xcode-27
+    name: ${{ matrix.scheme }}${{ matrix.suffix }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
 
     strategy:
@@ -48,10 +51,31 @@ jobs:
       matrix:
         include:
           - scheme: MacMulator Enthusiast
+            runner: xcode-27
+            xcode: "27.2"
+            arch: arm64
             coverage: true
           # The sandboxed App Store host writes no usable coverage data
           - scheme: MacMulator App Store
+            runner: xcode-27
+            xcode: "27.2"
+            arch: arm64
             coverage: false
+          - scheme: MacMulator Enthusiast
+            suffix: " (Intel)"
+            runner: macos-26-intel
+            xcode: "26.6"
+            arch: x86_64
+            coverage: false
+          - scheme: MacMulator App Store
+            suffix: " (Intel)"
+            runner: macos-26-intel
+            xcode: "26.6"
+            arch: x86_64
+            coverage: false
+
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -81,6 +105,7 @@ jobs:
         env:
           SCHEME: ${{ matrix.scheme }}
           COVERAGE: ${{ matrix.coverage }}
+          TEST_ARCH: ${{ matrix.arch }}
         run: |
           set -o pipefail
           # Tests also measure code coverage, kept in a result bundle for the report
@@ -94,7 +119,7 @@ jobs:
             -workspace MacMulator.xcworkspace \
             -scheme "$SCHEME" \
             -configuration Debug \
-            -destination 'platform=macOS,arch=arm64' \
+            -destination "platform=macOS,arch=$TEST_ARCH" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -skipPackagePluginValidation \
             -skipMacroValidation \
