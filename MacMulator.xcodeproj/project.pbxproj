@@ -278,6 +278,10 @@
 		B1A5E0030000000000000003 /* HostSensorsPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A5E0010000000000000003 /* HostSensorsPublisher.swift */; };
 		C7D3E1020000000000000001 /* HIDTemperatureReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D3E1010000000000000001 /* HIDTemperatureReader.swift */; };
 		C7D3E1030000000000000001 /* HIDTemperatureReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7D3E1010000000000000001 /* HIDTemperatureReader.swift */; };
+		3BE1A0112F0A000100C0F001 /* Logo.bmp in Resources */ = {isa = PBXBuildFile; fileRef = 3BE1A0012F0A000100C0F001 /* Logo.bmp */; };
+		3BE1A0122F0A000100C0F001 /* LogoSecure.bmp in Resources */ = {isa = PBXBuildFile; fileRef = 3BE1A0022F0A000100C0F001 /* LogoSecure.bmp */; };
+		3BE1A0132F0A000100C0F001 /* LogoEE.bmp in Resources */ = {isa = PBXBuildFile; fileRef = 3BE1A0032F0A000100C0F001 /* LogoEE.bmp */; };
+		3BE1A0142F0A000100C0F001 /* LogoEESecure.bmp in Resources */ = {isa = PBXBuildFile; fileRef = 3BE1A0042F0A000100C0F001 /* LogoEESecure.bmp */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -459,6 +463,10 @@
 		B1A5E0010000000000000002 /* AppleSMCReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleSMCReader.swift; sourceTree = "<group>"; };
 		B1A5E0010000000000000003 /* HostSensorsPublisher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HostSensorsPublisher.swift; sourceTree = "<group>"; };
 		C7D3E1010000000000000001 /* HIDTemperatureReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HIDTemperatureReader.swift; sourceTree = "<group>"; };
+		3BE1A0012F0A000100C0F001 /* Logo.bmp */ = {isa = PBXFileReference; lastKnownFileType = image.bmp; name = Logo.bmp; path = firmware/logo/Logo.bmp; sourceTree = SOURCE_ROOT; };
+		3BE1A0022F0A000100C0F001 /* LogoSecure.bmp */ = {isa = PBXFileReference; lastKnownFileType = image.bmp; name = LogoSecure.bmp; path = firmware/logo/LogoSecure.bmp; sourceTree = SOURCE_ROOT; };
+		3BE1A0032F0A000100C0F001 /* LogoEE.bmp */ = {isa = PBXFileReference; lastKnownFileType = image.bmp; name = LogoEE.bmp; path = firmware/logo/LogoEE.bmp; sourceTree = SOURCE_ROOT; };
+		3BE1A0042F0A000100C0F001 /* LogoEESecure.bmp */ = {isa = PBXFileReference; lastKnownFileType = image.bmp; name = LogoEESecure.bmp; path = firmware/logo/LogoEESecure.bmp; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -764,6 +772,10 @@
 				3BDB19052CDE2EA100B8D3A6 /* SECURE_EFI_x64.fd */,
 				3B89B6ED2CDFD5A700B67EFA /* SECURE_EFI_ARM.fd */,
 				3B3DF81B2CE5FA94000F2396 /* SECURE_EFI_VARS_ARM.fd */,
+				3BE1A0012F0A000100C0F001 /* Logo.bmp */,
+				3BE1A0022F0A000100C0F001 /* LogoSecure.bmp */,
+				3BE1A0032F0A000100C0F001 /* LogoEE.bmp */,
+				3BE1A0042F0A000100C0F001 /* LogoEESecure.bmp */,
 				3BFB1F852CD3F1B400EBF67D /* windows-11-drivers.iso.zip */,
 				3BDB19072CDE5F5100B8D3A6 /* OPENCORE.zip */,
 				3B7F3C2329326F9900F1396D /* parallels_template */,
@@ -1039,6 +1051,8 @@
 				3B59CBB030B82B6D00EF86EC /* Preferences.storyboard in Resources */,
 				3BDB18FC2CDE25B700B8D3A6 /* EFI_x64.fd in Resources */,
 				3BDB19062CDE2EA100B8D3A6 /* SECURE_EFI_x64.fd in Resources */,
+				3BE1A0132F0A000100C0F001 /* LogoEE.bmp in Resources */,
+				3BE1A0142F0A000100C0F001 /* LogoEESecure.bmp in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1084,6 +1098,8 @@
 				3B59CBB130B82B6D00EF86EC /* Preferences.storyboard in Resources */,
 				3BFB2B823078F067005A4B51 /* EFI_x64.fd in Resources */,
 				3BFB2B833078F067005A4B51 /* SECURE_EFI_x64.fd in Resources */,
+				3BE1A0112F0A000100C0F001 /* Logo.bmp in Resources */,
+				3BE1A0122F0A000100C0F001 /* LogoSecure.bmp in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

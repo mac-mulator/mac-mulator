@@ -675,6 +675,30 @@ class QemuRunnerTest: XCTestCase {
         }
     }
 
+    func testTheFirmwareGetsTheLogosInTheVM() throws {
+        let vm = makeVirtualMachine(os: QemuConstants.OS_LINUX, subtype: QemuConstants.SUB_DEBIAN, architecture: QemuConstants.ARCH_X64)
+        vm.bootMode = QemuConstants.BOOT_UEFI
+        XCTAssertEqual([], try values(of: "-fw_cfg", in: arguments(for: vm)), "Qemu does not start without a file it was given")
+
+        for name in ["uefi-logo.bmp", "uefi-logo-secure.bmp"] {
+            try Data().write(to: URL(fileURLWithPath: vm.path + "/" + name))
+        }
+        let expected = [
+            "name=opt/org.macmulator/logo,file=" + vm.path + "/uefi-logo.bmp",
+            "name=opt/org.macmulator/logo-secure,file=" + vm.path + "/uefi-logo-secure.bmp",
+        ]
+        XCTAssertEqual(expected, try values(of: "-fw_cfg", in: arguments(for: vm)))
+
+        vm.bootMode = QemuConstants.BOOT_BIOS
+        XCTAssertEqual([], try values(of: "-fw_cfg", in: arguments(for: vm)))
+    }
+
+    func testLogoPathsWithACommaAreEscapedForQemu() {
+        let command = QemuCommandBuilder(qemuPath: "/qemu", architecture: QemuConstants.ARCH_X64).withFirmwareLogos([(name: "opt/logo", path: "/a, b/logo.bmp")]).build()
+
+        XCTAssertTrue(command.contains("-fw_cfg name=opt/logo,file='/a,, b/logo.bmp'"))
+    }
+
     func testSecureBootFirmware() throws {
         let vm = makeVirtualMachine(os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64)
         vm.bootMode = QemuConstants.BOOT_UEFI_SECURE

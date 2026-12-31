@@ -85,6 +85,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
                     builder = builder.withDrive(file: path, format: drive.format, index: driveIndex, media: mediaType)
                 }
             }
+            builder = builder.withFirmwareLogos(QemuUtils.firmwareLogos(of: managedVm))
             if Utils.isCloudInitSupported(managedVm), managedVm.provisioningInformation != nil {
                 builder = builder.withCloudInitVolume(CloudInitVolume.path(for: managedVm))
             }
