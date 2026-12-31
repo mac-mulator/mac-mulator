@@ -662,8 +662,22 @@ class QemuRunnerTest: XCTestCase {
         XCTAssertTrue(values(of: "-netdev", in: arguments).isEmpty)
     }
 
+    func testOnlyTheFirmwareOfTheBootModeIsUsed() throws {
+        let vm = makeVirtualMachine(os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_10, architecture: QemuConstants.ARCH_X64)
+        let efi = try addDrive(to: vm, name: "efi-0.fd", mediaType: QemuConstants.MEDIATYPE_EFI, format: QemuConstants.FORMAT_RAW)
+        let efiSecure = try addDrive(to: vm, name: "efi-secure-0.fd", mediaType: QemuConstants.MEDIATYPE_EFI_SECURE, format: QemuConstants.FORMAT_RAW)
+
+        let firmwarePaths: [(String, String?)] = [(QemuConstants.BOOT_BIOS, nil), (QemuConstants.BOOT_UEFI, efi.path), (QemuConstants.BOOT_UEFI_SECURE, efiSecure.path)]
+        for (bootMode, firmware) in firmwarePaths {
+            vm.bootMode = bootMode
+            let expected = firmware.map { ["if=pflash,format=raw,unit=0,file.filename=" + $0 + ",file.locking=off"] } ?? []
+            XCTAssertEqual(expected, try values(of: "-drive", in: arguments(for: vm)), bootMode)
+        }
+    }
+
     func testSecureBootFirmware() throws {
         let vm = makeVirtualMachine(os: QemuConstants.OS_WIN, subtype: QemuConstants.SUB_WINDOWS_11, architecture: QemuConstants.ARCH_X64)
+        vm.bootMode = QemuConstants.BOOT_UEFI_SECURE
         let disk = try addDrive(to: vm, name: "disk-0.qcow2", mediaType: QemuConstants.MEDIATYPE_DISK, format: QemuConstants.FORMAT_QCOW2, isBootDrive: true)
         let efiVars = try addDrive(to: vm, name: "efi-vars-0.fd", mediaType: QemuConstants.MEDIATYPE_EFI_SECURE_VARS, format: QemuConstants.FORMAT_RAW)
         let efi = try addDrive(to: vm, name: "efi-0.fd", mediaType: QemuConstants.MEDIATYPE_EFI_SECURE, format: QemuConstants.FORMAT_RAW)

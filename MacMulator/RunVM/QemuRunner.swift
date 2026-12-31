@@ -65,7 +65,7 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
             Utils.removeUnexistingDrives(managedVm)
             Utils.sortDrives(managedVm)
 
-            for drive in managedVm.drives {
+            for drive in managedVm.drives where !QemuUtils.isUnusedFirmware(drive, of: managedVm) {
                 var driveIndex = 0
                 if !drive.isBootDrive {
                     driveIndex = index
@@ -131,6 +131,13 @@ class QemuRunner: VirtualMachineRunner, LiveUSBImageAttaching, MacMulatorToolsVe
                 callback(VMExecutionResult(exitCode: -1, error: String(format: NSLocalizedString("CloudInitVolume.creationFailed", comment: ""), error.localizedDescription)), managedVm)
                 return
             }
+        }
+        // On every start, whatever the boot mode: a VM switched to BIOS must lose its UEFI firmware
+        do {
+            try QemuUtils.updateFirmware(of: managedVm)
+        } catch {
+            callback(VMExecutionResult(exitCode: -1, error: String(format: NSLocalizedString("QemuRunner.firmwareFailed", comment: ""), error.localizedDescription)), managedVm)
+            return
         }
         // Left once everything started for the VM is released: stopping waits for it
         startup.enter()

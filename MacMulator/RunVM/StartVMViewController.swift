@@ -41,27 +41,10 @@ class StartVMViewController: NSViewController {
 
         progressBar.startAnimation(self)
         var openCoreComplete = false
-        var uefiComplete = false
-        var uefiSecureComplete = false
         var openCoreError: Error?
 
         if let virtualMachine {
             if let vmRunner {
-                if virtualMachine.bootMode == QemuConstants.BOOT_UEFI {
-                    QemuUtils.removeUEFISecureConfig(virtualMachine: virtualMachine)
-                    QemuUtils.populateUEFIConfig(virtualMachine: virtualMachine)
-                    uefiSecureComplete = true
-                    uefiComplete = true
-                } else if virtualMachine.bootMode == QemuConstants.BOOT_UEFI_SECURE {
-                    QemuUtils.removeUEFIConfig(virtualMachine: virtualMachine)
-                    QemuUtils.populateUEFISecureConfig(virtualMachine: virtualMachine)
-                    uefiComplete = true
-                    uefiSecureComplete = true
-                } else {
-                    uefiComplete = true
-                    uefiSecureComplete = true
-                }
-
                 if QemuUtils.requiresOpenCore(virtualMachine) {
                     QemuUtils.populateOpenCoreConfig(virtualMachine: virtualMachine, uponCompletion: { error in
                         openCoreError = error
@@ -72,8 +55,7 @@ class StartVMViewController: NSViewController {
                 }
 
                 Timer.scheduledTimer(withTimeInterval: 1, repeats: true, block: { timer in
-                    let complete = openCoreComplete && uefiComplete && uefiSecureComplete
-                    guard !complete else {
+                    guard !openCoreComplete else {
                         timer.invalidate()
                         self.progressBar.stopAnimation(self)
                         self.dismiss(self)
