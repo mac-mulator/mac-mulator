@@ -1,0 +1,223 @@
+diff --git a/MdeModulePkg/Logo/Logo.c b/MdeModulePkg/Logo/Logo.c
+index be97eec..05a7e13 100644
+--- a/MdeModulePkg/Logo/Logo.c
++++ b/MdeModulePkg/Logo/Logo.c
+@@ -8,6 +8,18 @@ SPDX-License-Identifier: BSD-2-Clause-Patent
+ **/
+ #include "Logo.h"
+ 
++#include <Guid/GlobalVariable.h>
++#include <Guid/ImageAuthentication.h>
++#include <Library/QemuFwCfgLib.h>
++#include <Library/UefiRuntimeServicesTableLib.h>
++
++//
++// The logo of the running edition of MacMulator, which it passes to QEMU as -fw_cfg name=<name>,file=<bmp>
++//
++#define LOGO_FW_CFG_NAME         "opt/org.macmulator/logo"
++#define LOGO_SECURE_FW_CFG_NAME  "opt/org.macmulator/logo-secure"
++#define LOGO_FW_CFG_MAX_SIZE     SIZE_8MB
++
+ typedef struct {
+   EFI_IMAGE_ID                             ImageId;
+   EDKII_PLATFORM_LOGO_DISPLAY_ATTRIBUTE    Attribute;
+@@ -109,6 +121,65 @@ GetFfsImage (
+   return EFI_SUCCESS;
+ }
+ 
++/**
++  Whether the firmware is enforcing Secure Boot.
++
++  @retval TRUE   Secure Boot is active.
++  @retval FALSE  It is not active, or the firmware does not support it.
++**/
++static
++BOOLEAN
++IsSecureBootActive (
++  VOID
++  )
++{
++  EFI_STATUS  Status;
++  UINT8       SecureBoot;
++  UINTN       Size;
++
++  Size   = sizeof (SecureBoot);
++  Status = gRT->GetVariable (
++                  EFI_SECURE_BOOT_MODE_NAME,
++                  &gEfiGlobalVariableGuid,
++                  NULL,
++                  &Size,
++                  &SecureBoot
++                  );
++
++  return !EFI_ERROR (Status) && (SecureBoot == SECURE_BOOT_MODE_ENABLE);
++}
++
++/**
++  Load the logo passed through the QEMU firmware configuration, if any, into the BMP cache.
++
++  @param[in] SecureBoot  Whether to load the logo with the padlock.
++**/
++static
++VOID
++LoadFwCfgLogo (
++  IN BOOLEAN  SecureBoot
++  )
++{
++  FIRMWARE_CONFIG_ITEM  Item;
++  UINTN                 Size;
++
++  if (!QemuFwCfgIsAvailable () ||
++      RETURN_ERROR (QemuFwCfgFindFile (SecureBoot ? LOGO_SECURE_FW_CFG_NAME : LOGO_FW_CFG_NAME, &Item, &Size)) ||
++      (Size == 0) || (Size > LOGO_FW_CFG_MAX_SIZE))
++  {
++    return;
++  }
++
++  mCachedBmpImage = AllocatePool (Size);
++  if (mCachedBmpImage == NULL) {
++    return;
++  }
++
++  QemuFwCfgSelectItem (Item);
++  QemuFwCfgReadBytes (Size, mCachedBmpImage);
++  mCachedBmpImageSize = Size;
++}
++
+ /**
+   Load a platform logo image and return its data and attributes.
+ 
+@@ -141,6 +212,7 @@ GetImage (
+ {
+   EFI_STATUS  Status;
+   UINT32      Current;
++  BOOLEAN     SecureBoot;
+ 
+   if ((Instance == NULL) || (Image == NULL) ||
+       (Attribute == NULL) || (OffsetX == NULL) || (OffsetY == NULL))
+@@ -158,13 +230,18 @@ GetImage (
+   *OffsetX   = mLogos[Current].OffsetX;
+   *OffsetY   = mLogos[Current].OffsetY;
+ 
++  SecureBoot = IsSecureBootActive ();
++  if (mCachedBmpImage == NULL) {
++    LoadFwCfgLogo (SecureBoot);
++  }
++
+   if (mCachedBmpImage != NULL) {
+     Status = GetFfsImage (Image);
+-    if (EFI_ERROR (Status)) {
+-      DEBUG ((DEBUG_ERROR, "LogoDxe: failed to get FFS logo image: %r\n", Status));
++    if (!EFI_ERROR (Status)) {
++      return Status;
+     }
+ 
+-    return Status;
++    DEBUG ((DEBUG_ERROR, "LogoDxe: failed to get the logo image, using the embedded one: %r\n", Status));
+   }
+ 
+   if ((mHiiImageEx == NULL) || (mHiiHandle == NULL)) {
+@@ -180,7 +257,7 @@ GetImage (
+   return mHiiImageEx->GetImageEx (
+                         mHiiImageEx,
+                         mHiiHandle,
+-                        mLogos[Current].ImageId,
++                        GetLogoImageId (SecureBoot),
+                         Image
+                         );
+ }
+@@ -288,7 +365,7 @@ InitializeLogo (
+   //
+   // Set ImageId for HII mode
+   //
+-  mLogos[0].ImageId = GetLogoImageId ();
++  mLogos[0].ImageId = GetLogoImageId (FALSE);
+ 
+   if (mLogos[0].ImageId == 0) {
+     DEBUG ((DEBUG_ERROR, "LogoDxe: No valid logo image ID found\n"));
+diff --git a/MdeModulePkg/Logo/Logo.h b/MdeModulePkg/Logo/Logo.h
+index 65d8b50..0e1acb6 100644
+--- a/MdeModulePkg/Logo/Logo.h
++++ b/MdeModulePkg/Logo/Logo.h
+@@ -31,11 +31,13 @@
+ 
+   Returns the HII image ID for embedded logo (HII mode) or 0 for FFS mode.
+ 
++  @param[in] SecureBoot  Whether to get the logo with the padlock.
++
+   @retval IMAGE_TOKEN(IMG_LOGO)  HII embedded logo image ID (LogoDxe variant).
+   @retval 0                      No HII logo (LogoFfsDxe variant).
+ 
+ **/
+ EFI_IMAGE_ID
+ GetLogoImageId (
+-  VOID
++  IN BOOLEAN  SecureBoot
+   );
+diff --git a/MdeModulePkg/Logo/Logo.idf b/MdeModulePkg/Logo/Logo.idf
+index 1f79332..3861712 100644
+--- a/MdeModulePkg/Logo/Logo.idf
++++ b/MdeModulePkg/Logo/Logo.idf
+@@ -8,3 +8,4 @@
+ // **/
+ 
+ #image IMG_LOGO Logo.bmp
++#image IMG_LOGO_SECURE LogoSecure.bmp
+diff --git a/MdeModulePkg/Logo/LogoDxe.inf b/MdeModulePkg/Logo/LogoDxe.inf
+index f919cc7..930a5f2 100644
+--- a/MdeModulePkg/Logo/LogoDxe.inf
++++ b/MdeModulePkg/Logo/LogoDxe.inf
+@@ -34,6 +34,7 @@
+ 
+ [Sources]
+   Logo.bmp
++  LogoSecure.bmp
+   Logo.c
+   Logo.idf
+   Logo.h
+@@ -42,6 +43,7 @@
+ [Packages]
+   MdeModulePkg/MdeModulePkg.dec
+   MdePkg/MdePkg.dec
++  OvmfPkg/OvmfPkg.dec
+ 
+ [LibraryClasses]
+   BmpSupportLib
+@@ -49,8 +51,13 @@
+   DxeServicesLib
+   MemoryAllocationLib
+   PcdLib
++  QemuFwCfgLib
+   UefiBootServicesTableLib
+   UefiDriverEntryPoint
++  UefiRuntimeServicesTableLib
++
++[Guids]
++  gEfiGlobalVariableGuid             ## SOMETIMES_CONSUMES ## Variable:L"SecureBoot"
+ 
+ [Pcd]
+   gEfiMdeModulePkgTokenSpaceGuid.PcdLogoFileGuid ## CONSUMES
+diff --git a/MdeModulePkg/Logo/LogoImageId.c b/MdeModulePkg/Logo/LogoImageId.c
+index 1310096..20d1b7e 100644
+--- a/MdeModulePkg/Logo/LogoImageId.c
++++ b/MdeModulePkg/Logo/LogoImageId.c
+@@ -16,13 +16,16 @@
+ 
+   Returns the HII image ID for embedded logo (HII mode).
+ 
+-  @retval IMAGE_TOKEN(IMG_LOGO)  HII embedded logo image ID.
++  @param[in] SecureBoot  Whether to get the logo with the padlock.
++
++  @retval IMAGE_TOKEN(IMG_LOGO)         HII embedded logo image ID.
++  @retval IMAGE_TOKEN(IMG_LOGO_SECURE)  HII embedded logo image ID, with the padlock.
+ 
+ **/
+ EFI_IMAGE_ID
+ GetLogoImageId (
+-  VOID
++  IN BOOLEAN  SecureBoot
+   )
+ {
+-  return IMAGE_TOKEN (IMG_LOGO);
++  return SecureBoot ? IMAGE_TOKEN (IMG_LOGO_SECURE) : IMAGE_TOKEN (IMG_LOGO);
+ }

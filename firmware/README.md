@@ -1,0 +1,60 @@
+# UEFI firmware
+
+MacMulator ships its own builds of [EDK2](https://github.com/tianocore/edk2), in `MacMulator/Resources`:
+
+| Files | Architecture | Secure Boot |
+|---|---|---|
+| `EFI_x64.fd` | x86_64 | No |
+| `SECURE_EFI_x64.fd` | x86_64 | Yes |
+| `EFI_ARM.fd`, `EFI_VARS_ARM.fd` | ARM64 | No |
+| `SECURE_EFI_ARM.fd`, `SECURE_EFI_VARS_ARM.fd` | ARM64 | Yes |
+
+On x86_64 the variables are at the start of the firmware, on ARM64 they are in a file of their own.
+
+They are not built with the app: the files are in the repository, and `VERSION` tells what they were built from.
+
+## Building
+
+It needs Docker, on an Intel or an Apple silicon computer:
+
+```sh
+firmware/build.sh
+```
+
+It downloads EDK2 at the version written at the start of the script, builds the firmwares, replaces the files in
+`MacMulator/Resources` and updates `VERSION`. Commit all of them together.
+
+To update EDK2, change `EDK2_TAG` and `EDK2_COMMIT`. Keep the size of the variables (528 KB on x86_64, 768 KB on ARM64):
+the VMs carry them from a boot mode to the other. Before committing, start Windows 11, some old and new Linux
+distributions, and macOS with OpenCore.
+
+`patches/0003-Map-the-TPM-of-the-ARM-virt-machine.patch` fixes a bug of EDK2: without it, the ARM64 firmware crashes when
+the VM has a TPM, as Windows 11 does. When updating, check whether it is still needed.
+
+## Secure Boot keys
+
+`build.sh` enrolls them in the variables of the Secure Boot firmwares:
+
+- the platform key of MacMulator (`keys/MacMulator-PK.pem`, only the certificate);
+- the certificates of Microsoft of 2011 and 2023, for Windows and for the Linux distributions;
+- the list of the revoked boot loaders, from [secureboot_objects](https://github.com/microsoft/secureboot_objects).
+
+EDK2 refuses to start with Secure Boot when the variables are in the flash and the machine has no System Management Mode,
+as with the hypervisor of macOS: `patches/0002-Allow-Secure-Boot-without-SMM.patch` removes the check. The boot loaders are
+still verified, but the kernel of the guest can change the keys. The ARM64 firmware has the same limit, without the check.
+Qemu can protect the variables with its `uefi-vars` device, which MacMulator does not use yet.
+
+## Logo
+
+The firmware shows, in this order:
+
+1. the logo that MacMulator passes to Qemu, a BMP file:
+   `-fw_cfg name=opt/org.macmulator/logo,file=<bmp>`, or `opt/org.macmulator/logo-secure` when Secure Boot is active;
+2. the embedded one, `logo/Logo.bmp` or `logo/LogoSecure.bmp`.
+
+The logo with the padlock is shown only when the firmware enforces Secure Boot. `logo/make_logo.py` makes both files from
+an icon (it needs Pillow):
+
+```sh
+firmware/logo/make_logo.py docs/images/icon.png firmware/logo Logo
+```

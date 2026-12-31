@@ -121,7 +121,7 @@ and do not come from the UTM sysroot.
 Component                      Version   License               Flavor      Origin
 -----------------------------  --------  --------------------  ----------  --------------------------------------------
 EDK2 OVMF / AAVMF images
-  (EFI_*.fd, SECURE_EFI_*.fd)  -         BSD-2-Clause-Patent   both        https://github.com/tianocore/edk2
+  (EFI_*.fd, SECURE_EFI_*.fd)  202611    BSD-2-Clause-Patent   both        https://github.com/tianocore/edk2
 OpenCore (OPENCORE.zip, with
   OpenCanopy and OpenHfsPlus)  1.0.8     BSD-3-Clause          Enthusiast  https://github.com/acidanthera/OpenCorePkg
   Lilu (in the OpenCore image) 1.7.2     BSD-3-Clause          Enthusiast  https://github.com/acidanthera/Lilu

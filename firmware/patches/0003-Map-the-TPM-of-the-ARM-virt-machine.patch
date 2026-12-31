@@ -1,0 +1,34 @@
+diff --git a/ArmVirtPkg/Library/QemuVirtMemInfoLib/QemuVirtMemInfoLib.c b/ArmVirtPkg/Library/QemuVirtMemInfoLib/QemuVirtMemInfoLib.c
+index 5b963ec..b1e5602 100644
+--- a/ArmVirtPkg/Library/QemuVirtMemInfoLib/QemuVirtMemInfoLib.c
++++ b/ArmVirtPkg/Library/QemuVirtMemInfoLib/QemuVirtMemInfoLib.c
+@@ -20,7 +20,13 @@
+ #include <Library/FdtLib.h>
+ 
+ // Number of Virtual Memory Map Descriptors
+-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  (5)
++#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS  (6)
++
++//
++// The platform bus of the virt machine of QEMU, where the TPM is
++//
++#define QEMU_VIRT_PLATFORM_BUS_BASE  0x0C000000
++#define QEMU_VIRT_PLATFORM_BUS_SIZE  0x02000000
+ 
+ /** A macro to trace the memory map.
+ **/
+@@ -294,6 +300,14 @@ ArmVirtGetMemoryMap (
+   LOG_MEM_MAP ("FwCfg");
+   Idx++;
+ 
++  // Map the platform bus: the PEI phase already talks to the TPM
++  VirtualMemoryTable[Idx].PhysicalBase = (QEMU_VIRT_PLATFORM_BUS_BASE | DevMapBit);
++  VirtualMemoryTable[Idx].VirtualBase  = QEMU_VIRT_PLATFORM_BUS_BASE;
++  VirtualMemoryTable[Idx].Length       = QEMU_VIRT_PLATFORM_BUS_SIZE;
++  VirtualMemoryTable[Idx].Attributes   = ARM_MEMORY_REGION_ATTRIBUTE_DEVICE;
++  LOG_MEM_MAP ("Platform Bus");
++  Idx++;
++
+   // End of Table
+   ZeroMem (&VirtualMemoryTable[Idx], sizeof (ARM_MEMORY_REGION_DESCRIPTOR));
+ 
