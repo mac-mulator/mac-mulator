@@ -1,0 +1,21 @@
+diff --git a/OvmfPkg/QemuFlashFvbServicesRuntimeDxe/QemuFlash.c b/OvmfPkg/QemuFlashFvbServicesRuntimeDxe/QemuFlash.c
+index 4cef62f..c565f50 100644
+--- a/OvmfPkg/QemuFlashFvbServicesRuntimeDxe/QemuFlash.c
++++ b/OvmfPkg/QemuFlashFvbServicesRuntimeDxe/QemuFlash.c
+@@ -286,11 +286,11 @@ QemuFlashInitialize (
+     return EFI_WRITE_PROTECTED;
+   } else {
+     if (!FeaturePcdGet (PcdSmmSmramRequire) && FeaturePcdGet (PcdSecureBootSupported)) {
+-      DEBUG ((DEBUG_ERROR, "ERROR: This VM configuration is not secure.\n"));
+-      DEBUG ((DEBUG_ERROR, "When using secure boot and storing UEFI variables in pflash SMM mode\n"));
+-      DEBUG ((DEBUG_ERROR, "must be used to prevent unauthorized updates of secure boot variables.\n"));
+-      ASSERT (FeaturePcdGet (PcdSmmSmramRequire) || !FeaturePcdGet (PcdSecureBootSupported));
+-      CpuDeadLoop ();
++      //
++      // The hypervisor of macOS has no SMM: the kernel of the guest can change the Secure Boot variables.
++      // EDK2 stops here.
++      //
++      DEBUG ((DEBUG_WARN, "The Secure Boot variables are not protected from the kernel of the guest.\n"));
+     }
+   }
+ 
