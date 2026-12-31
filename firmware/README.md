@@ -35,6 +35,15 @@ the VM has a TPM, as Windows 11 does. When updating, check whether it is still n
 `virtio-gpu` too, and turn that off when the guest starts: the screen of Windows, which has no driver for it when it is
 installed, could stay at "Display output is not active".
 
+The patch recognizes the card from the `etc/ramfb` file of Qemu, which a plain `ramfb` has too. The guest has nothing better:
+`virtio-ramfb` and `virtio-gpu-pci` have the same PCI IDs. The firmware that UTM ships with Qemu 10.0.12 uses the same file.
+This is safe because MacMulator gives a VM one video card, and Qemu refuses a `ramfb` next to a `virtio-ramfb`. Only a custom
+command can have a `ramfb` and a separate `virtio-gpu`: the firmware then draws on the `ramfb` alone, and the `virtio-gpu`
+turns on when the guest loads its driver.
+
+When updating Qemu, check that `hw/display/ramfb.c` still uses `etc/ramfb` for `virtio-ramfb`. The newest patches of UTM's EDK2
+expect `etc/virtio-ramfb` and a framebuffer in the PCI card: with such a Qemu this patch has no effect, and theirs is needed.
+
 ## Secure Boot keys
 
 `build.sh` enrolls them in the variables of the Secure Boot firmwares:
