@@ -39,6 +39,7 @@ class QemuCommandBuilder {
     var efiSecure: String?
     var efiVars: String?
     var globalClause: String?
+    var firmwareLogos: [(name: String, path: String)] = []
     var drives: [String] = []
     var cloudInitVolume: String?
     var network: String?
@@ -233,6 +234,11 @@ class QemuCommandBuilder {
         return self
     }
 
+    func withFirmwareLogos(_ firmwareLogos: [(name: String, path: String)]) -> QemuCommandBuilder {
+        self.firmwareLogos = firmwareLogos
+        return self
+    }
+
     func withPortMappings(_ portMappings: [PortMapping]?) -> QemuCommandBuilder {
         if let mappings = portMappings {
             self.portMappings = mappings
@@ -375,6 +381,9 @@ class QemuCommandBuilder {
         }
         if let efiVars {
             cmd += FORMATTER + "-drive if=pflash,format=raw,unit=1,file=" + efiVars + globalClause!
+        }
+        for logo in firmwareLogos {
+            cmd += FORMATTER + "-fw_cfg name=" + logo.name + ",file=" + Utils.shellQuote(logo.path.replacingOccurrences(of: ",", with: ",,"))
         }
         for drive in drives {
             cmd += " " + drive

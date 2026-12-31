@@ -175,6 +175,57 @@ class VMFilesTest: XCTestCase {
         }
     }
 
+    func testUEFIVMsGetTheLogosOfThisEdition() throws {
+        // The test targets have no compilation condition for the edition: it is the one of the app that runs the tests
+        let isAppStore = try XCTUnwrap(Bundle.main.bundleIdentifier).hasSuffix(".appstore")
+        let resources = isAppStore ? ["Logo.bmp", "LogoSecure.bmp"] : ["LogoEE.bmp", "LogoEESecure.bmp"]
+        for architecture in [QemuConstants.ARCH_X64, QemuConstants.ARCH_ARM64] {
+            let vm = makeVM(architecture: architecture)
+            let paths = [vm.path + "/uefi-logo.bmp", vm.path + "/uefi-logo-secure.bmp"]
+            for bootMode in [QemuConstants.BOOT_UEFI, QemuConstants.BOOT_UEFI_SECURE] {
+                vm.bootMode = bootMode
+                // Like the logo of the other edition
+                try Data("other logo".utf8).write(to: URL(fileURLWithPath: paths[0]))
+                try QemuUtils.updateFirmware(of: vm)
+
+                for (path, name) in zip(paths, resources) {
+                    XCTAssertEqual(try resource(name), FileManager.default.contents(atPath: path), name)
+                }
+                XCTAssertEqual(["opt/org.macmulator/logo", "opt/org.macmulator/logo-secure"], QemuUtils.firmwareLogos(of: vm).map(\.name))
+                XCTAssertEqual(paths, QemuUtils.firmwareLogos(of: vm).map(\.path))
+            }
+
+            vm.bootMode = QemuConstants.BOOT_BIOS
+            XCTAssertTrue(QemuUtils.firmwareLogos(of: vm).isEmpty)
+            try QemuUtils.updateFirmware(of: vm)
+            XCTAssertEqual([], paths.filter(FileManager.default.fileExists(atPath:)), architecture)
+        }
+    }
+
+    func testVMsWithoutALogoStartAnyway() throws {
+        let vm = makeVM(architecture: QemuConstants.ARCH_ARM64)
+        // A folder in the place of the VM file makes the write fail, and Qemu must not get a missing or unreadable logo
+        try FileManager.default.createDirectory(atPath: vm.path + "/uefi-logo.bmp/folder", withIntermediateDirectories: true)
+
+        XCTAssertNoThrow(try QemuUtils.updateFirmware(of: vm))
+
+        XCTAssertEqual(["opt/org.macmulator/logo-secure"], QemuUtils.firmwareLogos(of: vm).map(\.name))
+    }
+
+    func testCustomCommandsKeepOnlyTheLogosTheyHave() throws {
+        let vm = makeVM(architecture: QemuConstants.ARCH_X64)
+        vm.qemuCommand = "qemu-system-x86_64"
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: vm.path + "/uefi-logo.bmp"))
+
+        vm.qemuCommand = nil
+        try QemuUtils.updateFirmware(of: vm)
+        vm.qemuCommand = "qemu-system-x86_64"
+        vm.bootMode = QemuConstants.BOOT_BIOS
+        try QemuUtils.updateFirmware(of: vm)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vm.path + "/uefi-logo.bmp"))
+    }
+
     func testARMVariablesHaveNoBootEntries() throws {
         // With the entries of another VM, the firmware puts the disk after the EFI shell, which starts instead of the guest
         for template in ["EFI_VARS_ARM.fd", "SECURE_EFI_VARS_ARM.fd"] {

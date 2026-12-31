@@ -52,9 +52,13 @@ The firmware shows, in this order:
    `-fw_cfg name=opt/org.macmulator/logo,file=<bmp>`, or `opt/org.macmulator/logo-secure` when Secure Boot is active;
 2. the embedded one, `logo/Logo.bmp` or `logo/LogoSecure.bmp`.
 
-The logo with the padlock is shown only when the firmware enforces Secure Boot. `logo/make_logo.py` makes both files from
-an icon (it needs Pillow):
+The logo with the padlock is shown only when the firmware enforces Secure Boot.
+
+Each edition of MacMulator has the logos with its own icon: `Logo*.bmp` the App Store one, `LogoEE*.bmp` the Enthusiast one.
+On every start they are copied into the VM, so it shows the edition that runs it. `logo/make_logo.py` makes them from the
+icons (it needs Pillow). The app gets the new ones at its next build, the firmwares when they are built again:
 
 ```sh
 firmware/logo/make_logo.py docs/images/icon.png firmware/logo Logo
+firmware/logo/make_logo.py docs/images/icon-ee.png firmware/logo LogoEE
 ```

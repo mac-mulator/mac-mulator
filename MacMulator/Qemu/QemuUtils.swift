@@ -498,6 +498,18 @@ class QemuUtils {
         ),
     ]
 
+    #if APPSTORE
+        private static let logoResource = "Logo"
+    #else
+        private static let logoResource = "LogoEE"
+    #endif
+
+    /// The logos of this edition of MacMulator, by the name with which the firmware looks for them. The one with the padlock is for Secure Boot
+    private static let logos = [
+        (name: "opt/org.macmulator/logo", file: "uefi-logo.bmp", resource: logoResource + ".bmp"),
+        (name: "opt/org.macmulator/logo-secure", file: "uefi-logo-secure.bmp", resource: logoResource + "Secure.bmp"),
+    ]
+
     private static func hasBootModes(_ vm: VirtualMachine) -> Bool {
         vm.architecture == QemuConstants.ARCH_X64 || vm.architecture == QemuConstants.ARCH_ARM64
     }
@@ -536,6 +548,35 @@ class QemuUtils {
         }
         if let firmware = firmwares[mode] {
             try populate(firmware, in: vm)
+        }
+        updateLogos(of: vm)
+    }
+
+    /// The logos in the VM to give to the firmware. Qemu does not start without a file it was given: only the ones that exist
+    static func firmwareLogos(of vm: VirtualMachine) -> [(name: String, path: String)] {
+        guard hasBootModes(vm), firmwares[bootMode(of: vm)] != nil else { return [] }
+        return logos.map { (name: $0.name, path: vm.path + "/" + $0.file) }.filter { logo in
+            var isFolder: ObjCBool = false
+            return FileManager.default.fileExists(atPath: logo.path, isDirectory: &isFolder) && !isFolder.boolValue
+        }
+    }
+
+    /// The VM may have been last started by the other edition of MacMulator, so this is done on every start.
+    /// A VM that cannot get the logos starts anyway: the firmware has its own.
+    private static func updateLogos(of vm: VirtualMachine) {
+        let isUEFI = firmwares[bootMode(of: vm)] != nil
+        for logo in logos {
+            let path = vm.path + "/" + logo.file
+            if vm.qemuCommand != nil {
+                // A custom command only has the logos that were in the VM when it was written
+                guard FileManager.default.fileExists(atPath: path) else { continue }
+            } else if !isUEFI {
+                try? removeFile(path)
+                continue
+            }
+            if let source = try? resourcePath(logo.resource), !FileManager.default.contentsEqual(atPath: source, andPath: path) {
+                try? Data(contentsOf: URL(fileURLWithPath: source)).write(to: URL(fileURLWithPath: path), options: .atomic)
+            }
         }
     }
 
