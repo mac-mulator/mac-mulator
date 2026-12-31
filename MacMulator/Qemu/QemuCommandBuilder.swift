@@ -41,6 +41,10 @@ class QemuCommandBuilder {
     var globalClause: String?
     var drives: [String] = []
     private var diskDevices: [String] = []
+    /// On ARM64 the UEFI firmware gets the boot order from Qemu. If only the USB drives had a place in it, the firmware would
+    /// put them first and delete the boot entry of the installed system. With the disks in it, the firmware also finds a disk
+    /// again when its PCI slot changes. On x86_64 the BIOS uses the order too, so it is left to the firmware.
+    private let isBootOrderSet: Bool
     var cloudInitVolume: String?
     var network: String?
     var spice: String?
@@ -60,6 +64,7 @@ class QemuCommandBuilder {
     init(qemuPath: String, architecture: String) {
         self.qemuPath = qemuPath
         executable = architecture
+        isBootOrderSet = architecture == QemuConstants.ARCH_ARM64
     }
 
     func withShowCursor(_ showCursor: Bool) -> QemuCommandBuilder {
@@ -180,13 +185,6 @@ class QemuCommandBuilder {
         return self
     }
 
-    /// On ARM64 the UEFI firmware gets the boot order from Qemu. If only the USB drives had a place in it, the firmware would
-    /// put them first and delete the boot entry of the installed system. With the disks in it, the firmware also finds a disk
-    /// again when its PCI slot changes. On x86_64 the BIOS uses the order too, so it is left to the firmware.
-    private var isBootOrderSet: Bool {
-        architecture == QemuConstants.ARCH_ARM64
-    }
-
     private func usbBootIndex(_ index: Int) -> String {
         // The boot drive has index 0: it is the install media of a new VM
         isBootOrderSet && index == 0 ? ",bootindex=0" : ""
@@ -204,7 +202,10 @@ class QemuCommandBuilder {
         } else if media == QemuConstants.MEDIATYPE_NVME {
             var driveString = FORMATTER + "-drive file=" + Utils.shellQuote(file)
             driveString.append(",if=none,id=nvme_" + String(index) + ",index=" + String(index) + ",cache=writethrough")
-            driveString.append(" -device nvme,drive=nvme_" + String(index) + ",serial=MACMULATOR_NVME_" + String(index) + (isBootOrderSet ? ",bootindex=" + String(index) : ""))
+            driveString.append(" -device nvme,drive=nvme_" + String(index) + ",serial=MACMULATOR_NVME_" + String(index))
+            if isBootOrderSet {
+                driveString.append(",bootindex=" + String(index))
+            }
             drives.append(driveString)
         } else if media == QemuConstants.MEDIATYPE_NVRAM {
             var driveString = FORMATTER + "-drive file=" + Utils.shellQuote(file)
