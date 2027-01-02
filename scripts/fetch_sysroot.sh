@@ -18,10 +18,15 @@
 # Usage: scripts/fetch_sysroot.sh [artifact-id]
 #        scripts/fetch_sysroot.sh --latest-id
 #
+# The archive is only unpacked if its SHA-256 digest is the one recorded for its
+# artifact id in scripts/sysroot.sha256: what is in the sysroot ends up in the
+# distributed apps, and a release asset can be replaced.
+#
 # Without an argument the copy with the highest artifact id (the most recent
-# UTM build) found in any release is used. --latest-id only prints that id and
-# downloads nothing. Set SYSROOT_ZIP to the path of an
-# already downloaded MacMulator-UTM-SysRoot-*.zip to skip the download.
+# UTM build) among those with a recorded digest is used. --latest-id only prints
+# the highest id found in any release, with or without a digest, and downloads
+# nothing. Set SYSROOT_ZIP to the path of an already downloaded
+# MacMulator-UTM-SysRoot-*.zip to skip the download; its digest is checked too.
 set -e
 
 REPO="vale21/mac-mulator"
@@ -30,6 +35,30 @@ SYSROOT_NAME="sysroot-macOS-arm64_x86_64"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEST="$ROOT/Sysroot"
+CHECKSUMS="$ROOT/scripts/sysroot.sha256"
+
+# Prints the digest recorded for an artifact id, nothing if there is none.
+recorded_digest () {
+    awk -v name="$ASSET_PREFIX$1.zip" '$2 == name { print $1 }' "$CHECKSUMS"
+}
+
+# verify_archive <zip> [artifact-id]: exits unless the archive has the digest recorded for the artifact id, or
+# for any artifact id if none is given.
+verify_archive () {
+    echo "Verifying the SHA-256 digest..."
+    ACTUAL="$(shasum -a 256 < "$1" | cut -d' ' -f1)"
+    if [ -n "$2" ]; then
+        EXPECTED="$(recorded_digest "$2")"
+    else
+        EXPECTED="$(awk -v digest="$ACTUAL" '$1 == digest { print $1; exit }' "$CHECKSUMS")"
+    fi
+    if [ -z "$EXPECTED" ] || [ "$ACTUAL" != "$EXPECTED" ]; then
+        echo "error: $1 is not a trusted sysroot archive, not extracting it." >&2
+        echo "  expected: ${EXPECTED:-one of the digests in $CHECKSUMS}" >&2
+        echo "  actual:   $ACTUAL" >&2
+        exit 1
+    fi
+}
 
 github_token () {
     if [ -n "$GH_TOKEN" ]; then
@@ -58,6 +87,11 @@ if [ -n "$SYSROOT_ZIP" ]; then
     ZIP="$SYSROOT_ZIP"
     SOURCE="$SYSROOT_ZIP"
 else
+    if [ -n "$ARTIFACT_ID" ] && [ -z "$(recorded_digest "$ARTIFACT_ID")" ]; then
+        echo "error: no digest recorded for sysroot $ARTIFACT_ID in $CHECKSUMS. See docs/sysroot.md." >&2
+        exit 1
+    fi
+
     TOKEN="$(github_token)"
 
     api () {
@@ -78,9 +112,10 @@ else
         PAGE=$((PAGE + 1))
     done
 
-    FOUND="$(/usr/bin/python3 - "$ASSET_PREFIX" "$ARTIFACT_ID" "$WORK"/releases-*.json <<'EOF'
+    FOUND="$(/usr/bin/python3 - "$ASSET_PREFIX" "$ARTIFACT_ID" "$LATEST_ID_ONLY" "$CHECKSUMS" "$WORK"/releases-*.json <<'EOF'
 import json, re, sys
-prefix, wanted, pages = sys.argv[1], sys.argv[2], sys.argv[3:]
+prefix, wanted, latest_id_only, checksums, pages = *sys.argv[1:5], sys.argv[5:]
+recorded = {line.split()[1] for line in open(checksums) if line.strip()}
 pattern = re.compile(re.escape(prefix) + r"(\d+)\.zip")
 best = None
 for page in pages:
@@ -90,6 +125,8 @@ for page in pages:
         for asset in release["assets"]:
             m = pattern.fullmatch(asset["name"])
             if not m or (wanted and m.group(1) != wanted):
+                continue
+            if not latest_id_only and asset["name"] not in recorded:
                 continue
             if best is None or int(m.group(1)) > int(best[0]):
                 best = (m.group(1), release["tag_name"], asset["browser_download_url"])
@@ -104,7 +141,7 @@ EOF
     TAG="$2"
     URL="$3"
     if [ -z "$URL" ]; then
-        echo "error: no $ASSET_PREFIX${REQUESTED_ID:-*}.zip asset found in the releases of $REPO." >&2
+        echo "error: no $ASSET_PREFIX${REQUESTED_ID:-*}.zip asset with a recorded digest found in the releases of $REPO." >&2
         exit 1
     fi
     if [ -n "$LATEST_ID_ONLY" ]; then
@@ -117,6 +154,8 @@ EOF
     curl -fL --progress-bar -o "$ZIP" "$URL"
     SOURCE="$URL"
 fi
+
+verify_archive "$ZIP" "$ARTIFACT_ID"
 
 echo "Extracting..."
 mkdir -p "$WORK/out"
