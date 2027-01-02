@@ -160,5 +160,7 @@ mkdir -p "$PACKAGE_DIR"
 rm -f "$PACKAGE"
 # The layout scripts/fetch_sysroot.sh expects; -y stores the framework symlinks as symlinks.
 (cd "$ROOT" && zip -qry "$PACKAGE" Sysroot/VERSION "Sysroot/$SYSROOT_NAME" -x '*.DS_Store')
-echo "Done. Attach it to a release of vale21/mac-mulator, for example:"
+echo "Done. Record its digest in scripts/sysroot.sha256 (fetch_sysroot.sh refuses archives without one):"
+echo "    $(shasum -a 256 < "$PACKAGE" | cut -d' ' -f1)  $(basename "$PACKAGE")"
+echo "Then attach this exact file to a release of vale21/mac-mulator, for example:"
 echo "    gh release upload <tag> \"$PACKAGE\""

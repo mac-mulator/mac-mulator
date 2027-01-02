@@ -21,6 +21,12 @@ explains how that sysroot is obtained, pinned and updated.
 
 Update this table whenever the sysroot or CocoaSpice is changed.
 
+The SHA-256 digest of every MacMulator copy is recorded in `scripts/sysroot.sha256`, next to its file
+name. `scripts/fetch_sysroot.sh` checks the archive against it before unpacking, and stops without
+touching `Sysroot/` if the digest is different or missing. Digests come from the zip produced by
+`scripts/fetch_utm_sysroot.sh`, never from a file downloaded from the release: that would only
+confirm whatever is there.
+
 ## What the sysroot is and who uses it
 
 The sysroot lives in `Sysroot/sysroot-macOS-arm64_x86_64/` at the root of the repository. The whole
@@ -45,7 +51,7 @@ installed by the user when the switch is off.
 Three scripts do all the work:
 
 - `scripts/fetch_sysroot.sh` downloads a MacMulator copy from the releases of this repository and
-  unpacks it into `Sysroot/`. This is what developers and Xcode Cloud run.
+  unpacks it into `Sysroot/`, after checking its digest. This is what developers and Xcode Cloud run.
 - `scripts/fetch_utm_sysroot.sh` downloads an artifact from UTM's CI, extracts the parts above into
   `Sysroot/` and packages them as `MacMulator-UTM-SysRoot-<artifact-id>.zip` for a new release. Only
   needed when updating the sysroot.
@@ -65,7 +71,7 @@ which is compiled against the headers and frameworks of the sysroot. See
 
    ```sh
    scripts/fetch_sysroot.sh 14414638153        # the copy of a specific artifact id
-   scripts/fetch_sysroot.sh                    # or: the newest copy in any release
+   scripts/fetch_sysroot.sh                    # or: the newest copy with a recorded digest
    ```
 
    This downloads about 130 MB and leaves about 530 MB in `Sysroot/`. Check `Sysroot/VERSION`
@@ -73,7 +79,8 @@ which is compiled against the headers and frameworks of the sysroot. See
    [Current pin](#current-pin) table. No GitHub token is needed; if one is available (`GH_TOKEN`,
    `GITHUB_TOKEN` or `gh auth login`) it is used to avoid the rate limit of anonymous API requests.
    A copy downloaded by other means can be unpacked with
-   `SYSROOT_ZIP=~/Downloads/MacMulator-UTM-SysRoot-14414638153.zip scripts/fetch_sysroot.sh`.
+   `SYSROOT_ZIP=~/Downloads/MacMulator-UTM-SysRoot-14414638153.zip scripts/fetch_sysroot.sh`;
+   its digest is checked too.
 3. Build the `MacMulator Enthusiast` scheme and the `MacMulator App Store` scheme once each. The
    first build of each flavor is slow because the Run Script phase copies and signs the frameworks.
    Code signing needs a development certificate of the team: the embedded frameworks and the Qemu
@@ -83,6 +90,8 @@ Troubleshooting:
 
 | Message | Cause and fix |
 |---|---|
+| `... is not a trusted sysroot archive` | The digest of the archive is not the one in `scripts/sysroot.sha256`. Download it again; if it still fails, the release asset was replaced: do not record the new digest without finding out why. |
+| `no digest recorded for sysroot ...` | `scripts/sysroot.sha256` has no line for that artifact id. Update the branch, or add the line as described in [Taking a new sysroot](#taking-a-new-sysroot-from-utm-and-choosing-the-artifact-id). |
 | `UTM sysroot not found at ...` | `Sysroot/` is missing. Run the fetch script. |
 | `X.framework not found in sysroot` | A framework the app needs was not extracted, usually because the sysroot predates a dependency change. Re-run the fetch script or adjust its exclude list. |
 | `the sysroot ... has no Qemu executables or firmware` | The sysroot was fetched with an older version of the script that skipped Qemu. Re-run the fetch script. |
@@ -111,7 +120,8 @@ Xcode Cloud starts from a clean clone, so it downloads the sysroot on every buil
   it writes a `.skip-macmulator-tools` marker that makes the "Embed MacMulator Tools" build
   phase leave them out, which saves compute hours.
 - To build against a different sysroot than the pin, add an environment variable
-  `SYSROOT_ARTIFACT_ID` with the artifact id. It is handled like the pin.
+  `SYSROOT_ARTIFACT_ID` with the artifact id. It is handled like the pin, so a
+  GitHub copy needs its digest in `scripts/sysroot.sha256`.
 - Workflows must use the `MacMulator Enthusiast` or `MacMulator App Store` scheme. Both are
   universal (arm64 + x86_64); the App Store scheme produces the sandboxed, Qemu-bundling app.
   Being universal costs the App Store flavor about 210 MB (the embedded binaries go from 206 MB
@@ -160,15 +170,17 @@ scripts/fetch_utm_sysroot.sh                # or: the newest non-expired artifac
 
 Besides filling `Sysroot/`, the script writes `MacMulator-UTM-SysRoot-<artifact-id>.zip` to the
 repository root (git-ignored; `SYSROOT_PACKAGE_DIR` changes the location). Once the sysroot has been
-validated (see below), attach the zip to a release so that everybody else and Xcode Cloud get it:
+validated (see below), add the digest line the script prints at the end to `scripts/sysroot.sha256`,
+commit it, and attach that same zip to a release so that everybody else and Xcode Cloud get it.
+Packaging again gives a zip with a different digest.
 
 ```sh
 gh release upload <tag> MacMulator-UTM-SysRoot-<artifact-id>.zip
 ```
 
-`scripts/fetch_sysroot.sh` without arguments takes the copy with the highest artifact id across all
-releases, so uploading it makes it the default immediately. Upload it only after it builds and passes
-the smoke test.
+`scripts/fetch_sysroot.sh` without arguments takes the copy with the highest artifact id among those with a
+recorded digest, so a new copy becomes the default once it is uploaded and its digest is committed. Do
+both only after it builds and passes the smoke test.
 
 The script extracts only what MacMulator uses. It skips the Qemu system emulators for architectures
 MacMulator does not support, the EDK2 firmware images (MacMulator ships its own EFI), and the GPU
@@ -184,7 +196,7 @@ SYSROOT_TGZ=~/Downloads/sysroot.tgz scripts/fetch_utm_sysroot.sh
 
 In that case `Sysroot/VERSION` cannot record the artifact id and UTM commit, and no release zip is
 written; add them to `VERSION` by hand and zip `Sysroot/VERSION` and `Sysroot/sysroot-macOS-*`
-(`zip -ry`) if you want to publish it.
+(`zip -ry`) if you want to publish it, recording its `shasum -a 256` digest as above.
 
 ## Updating Qemu when UTM releases a new version
 
@@ -230,7 +242,7 @@ Qemu therefore affects both flavors, not only the App Store one.
 6. Smoke test, in both flavors: start an ARM64 VM with HVF and an x86_64 VM with TCG on the bundled
    Qemu. In the Enthusiast flavor (`MacMulator EE.app`) also start a VM with "Use bundled QEMU" off
    and a Qemu installed by the user.
-7. Update the [Current pin](#current-pin) table and the `SYSROOT_ARTIFACT_ID` of the Xcode Cloud
+7. Update the [Current pin](#current-pin) table, `scripts/sysroot.sha256` and the `SYSROOT_ARTIFACT_ID` of the Xcode Cloud
    workflow if one is set, and commit. Xcode Cloud takes the new pin from UTM's CI until
    `MacMulator-UTM-SysRoot-<id>.zip` is uploaded to a release; upload it before the artifact
    expires.
